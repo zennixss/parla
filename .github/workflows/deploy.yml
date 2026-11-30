@@ -12,7 +12,9 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
       - name: Check syntax
-        run: for f in public/js/*.js src/worker.js; do node --check "$f"; done
+        run: |
+          for f in public/js/*.js public/js/words/*.js public/sw.js src/worker.js; do node --check "$f"; done
+          node scripts/check-words.mjs
       - name: Deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

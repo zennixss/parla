@@ -6,7 +6,13 @@ A web app that fixes English spelling for good. It finds your level with an adap
 
 American spelling is the default. A dedicated chapter teaches US and UK spellings side by side (center / centre) with flags and landmarks as memory cues.
 
-## What's in v0.1
+## What's in v0.2
+
+- 1,520 words from A1 to C2, each with a meaning and example sentence
+- Spelling rules chapter (9 lessons), badges, weekly goal and streak freeze
+- Installable on phone and desktop, works offline
+
+## What came in v0.1
 
 - Name, then placement test (adaptive: dictation + pick the spelling), result on the CEFR scale
 - Goal and daily minutes, with a level-by-level timeline

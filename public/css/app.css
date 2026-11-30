@@ -150,7 +150,7 @@ p { margin: 0; }
 .card.raised { background: var(--paper); box-shadow: var(--shadow-lift); border: 1px solid var(--line); }
 .mission {
   background: var(--cobalt); color: #fff; border-radius: 28px; padding: 26px;
-  display: grid; grid-template-columns: 1fr auto; gap: 18px; align-items: center;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 18px; align-items: center;
 }
 .mission h2 { color: #fff; }
 .mission p { color: rgba(255, 255, 255, .82); }
@@ -308,3 +308,23 @@ table.equiv tr.you td { color: var(--cobalt); font-weight: 700; }
 .big-num { font: 800 64px/1 var(--display); letter-spacing: -0.04em; color: var(--cobalt); }
 .toast { position: fixed; left: 50%; bottom: calc(var(--tab-h) + 24px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 12px 18px; border-radius: 14px; font-weight: 600; z-index: 20; max-width: calc(100% - 40px); }
 .empty { text-align: center; padding: 32px 20px; color: var(--slate); }
+
+/* Weekly strip and badges (v0.2) */
+.week { display: flex; gap: 6px; }
+.week .day { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; font: 600 13px var(--display); background: var(--paper); color: var(--slate); border: 1.5px solid var(--line); }
+.week .day.met { background: var(--mint); color: #fff; border-color: var(--mint); }
+.week .day.today { border-color: var(--cobalt); }
+.week .day.on-dark { background: rgba(255, 255, 255, .14); color: rgba(255, 255, 255, .85); border-color: transparent; }
+.week .day.on-dark.met { background: #fff; color: var(--cobalt); }
+.week .day.on-dark.today { border-color: #fff; }
+.badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; text-align: left; }
+.badge { display: flex; gap: 12px; align-items: center; padding: 14px; border-radius: 18px; background: var(--mist); color: var(--slate); }
+.badge svg { width: 32px; height: 32px; flex: none; }
+.badge .title { font: 650 16px var(--display); color: var(--ink); }
+.badge .sub { font-size: 13px; }
+.badge:not(.earned) .title { color: var(--slate); }
+.badge.earned { background: var(--gold-tint); }
+.badge.earned svg { color: var(--gold); }
+.mission .small { color: rgba(255, 255, 255, .82); }
+.mission-week { grid-column: 1 / -1; }
+.week { flex-wrap: wrap; }

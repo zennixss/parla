@@ -2,9 +2,6 @@
 // Levels follow CEFR bands (A1–C2). Word lists are curated for spelling difficulty
 // at each band; see docs/CONTENT.md for sources and rules for adding words.
 //
-// Word entry: [word, commonMistakes?, contextSentence?]
-// A context sentence uses "___" where the word goes; it is read aloud in dictation
-// for words that sound like other words (piece/peace, quiet/quite…).
 
 export const LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"];
 
@@ -17,95 +14,19 @@ export const LEVEL_INFO = {
   C2: { name: "Proficient", ielts: "8.5–9.0", toefl: "6", about: "Rare and borrowed words: silhouette, rendezvous, ophthalmologist." },
 };
 
-export const WORDS = {
-  A1: [
-    ["because", ["becuase", "becaus", "beacause"]], ["friend", ["freind", "frend"]],
-    ["beautiful", ["beatiful", "beautifull", "beutiful"]], ["family", ["familly", "famliy"]],
-    ["school", ["shool", "scool"]], ["people", ["poeple", "peopel"]], ["water", ["watter", "watr"]],
-    ["color", ["colr", "coller"]], ["house", ["hous", "howse"]], ["mother", ["mothr", "muther"]],
-    ["brother", ["brothr", "bruther"]], ["morning", ["mornin", "morening"]], ["evening", ["evenning", "evning"]],
-    ["little", ["litle", "littel"]], ["yellow", ["yelow", "yellw"]], ["orange", ["orang", "ornage"]],
-    ["number", ["numbr", "nuber"]], ["again", ["agian", "agen"]],
-    ["which", ["wich", "whitch"], "___ bus goes to the airport?"],
-    ["where", ["were", "wher"], "___ do you live?"], ["write", ["wright", "rite"], "Please ___ your name here."],
-    ["know", ["no", "kow"], "I ___ the answer."], ["buy", ["by", "bye"], "I want to ___ a new phone."],
-    ["week", ["weak", "wek"], "I work five days a ___."], ["listen", ["lisen", "listin"]],
-  ],
-  A2: [
-    ["favorite", ["favrite", "favorit", "favourit"]], ["believe", ["beleive", "belive"]],
-    ["different", ["diffrent", "diferent"]], ["address", ["adress", "addres"]],
-    ["tomorrow", ["tommorow", "tomorow", "tommorrow"]], ["February", ["Febuary", "Febrary"]],
-    ["business", ["buisness", "busness", "bussiness"]], ["Wednesday", ["Wensday", "Wednsday"]],
-    ["Saturday", ["Saterday", "Satuday"]], ["interesting", ["intresting", "interisting"]],
-    ["restaurant", ["restaraunt", "resturant", "restuarant"]], ["minute", ["minit", "minut"]],
-    ["piece", ["peice", "peace"], "Can I have a ___ of cake?"], ["library", ["libary", "librery"]],
-    ["until", ["untill", "untl"]], ["beginning", ["begining", "beggining"]],
-    ["quiet", ["quite", "queit"], "Please be ___ in the library."], ["quite", ["quiet", "qite"], "The movie was ___ good."],
-    ["chocolate", ["choclate", "chocolat"]], ["vegetable", ["vegtable", "vegetible"]],
-    ["breakfast", ["brekfast", "breakfest"]], ["answer", ["anser", "answr"]], ["island", ["iland", "islend"]],
-    ["often", ["offen", "oftin"]], ["through", ["threw", "thru", "throgh"], "We drove ___ the tunnel."],
-    ["thought", ["thougt", "thot"]], ["neighbor", ["nieghbor", "neighbour"]],
-  ],
-  B1: [
-    ["definitely", ["definately", "definitly", "defiantly"]], ["separate", ["seperate", "seprate"]],
-    ["necessary", ["neccessary", "necesary", "neccesary"]], ["receive", ["recieve", "receeve"]],
-    ["government", ["goverment", "govermant"]], ["environment", ["enviroment", "envirnment"]],
-    ["calendar", ["calender", "calandar"]], ["opportunity", ["oppurtunity", "oportunity"]],
-    ["occasion", ["ocassion", "occassion"]], ["recommend", ["reccomend", "recomend", "reccommend"]],
-    ["embarrass", ["embarass", "embaress"]], ["disappear", ["dissapear", "disapear"]],
-    ["achieve", ["acheive", "achive"]], ["argument", ["arguement", "argumant"]],
-    ["success", ["sucess", "succes"]], ["surprise", ["suprise", "surprize"]],
-    ["knowledge", ["knowlege", "knowladge"]], ["foreign", ["foriegn", "forein"]], ["weird", ["wierd", "weerd"]],
-    ["truly", ["truely", "truley"]], ["grateful", ["greatful", "gratefull"]], ["schedule", ["schedual", "shedule"]],
-    ["experience", ["experiance", "expirience"]], ["apparent", ["apparant", "aparent"]],
-    ["behavior", ["behaviour", "behavor"]], ["immediately", ["immediatly", "imediately"]],
-    ["probably", ["probly", "probaly"]], ["familiar", ["familar", "famillar"]],
-    ["especially", ["especialy", "expecially"]], ["sincerely", ["sincerly", "sincerelly"]],
-  ],
-  B2: [
-    ["accommodate", ["accomodate", "acommodate"]], ["occurred", ["occured", "ocurred"]],
-    ["conscious", ["concious", "consious"], "She was ___ during the operation."],
-    ["conscience", ["concience", "consience"], "My ___ told me to apologize."],
-    ["privilege", ["priviledge", "privelege"]], ["rhythm", ["rythm", "rhythem"]],
-    ["guarantee", ["garantee", "guarentee"]], ["maintenance", ["maintainance", "maintenence"]],
-    ["pronunciation", ["pronounciation", "pronunciaton"]], ["questionnaire", ["questionaire", "questionnair"]],
-    ["committee", ["commitee", "comittee"]], ["independent", ["independant", "indipendent"]],
-    ["existence", ["existance", "existense"]], ["harass", ["harrass", "haras"]],
-    ["millennium", ["millenium", "milennium"]], ["noticeable", ["noticable", "noticeble"]],
-    ["occurrence", ["occurence", "occurance"]], ["persistent", ["persistant", "persisent"]],
-    ["possession", ["posession", "possesion"]], ["publicly", ["publically", "publicaly"]],
-    ["referred", ["refered", "reffered"]], ["relevant", ["relevent", "revelant"]],
-    ["resistance", ["resistence", "resistanse"]], ["threshold", ["threshhold", "treshold"]],
-    ["vacuum", ["vaccum", "vacume"]], ["acquire", ["aquire", "acquier"]], ["colleague", ["collegue", "colleage"]],
-    ["convenient", ["convienient", "convinient"]], ["bureaucracy", ["beaurocracy", "bureacracy"]],
-  ],
-  C1: [
-    ["entrepreneur", ["entrepeneur", "enterpreneur"]], ["conscientious", ["consciencious", "conscientous"]],
-    ["idiosyncrasy", ["idiosyncracy", "ideosyncrasy"]], ["liaison", ["liason", "liasion"]],
-    ["maneuver", ["manuever", "manouver"]], ["mischievous", ["mischievious", "mischevious"]],
-    ["perseverance", ["perseverence", "perserverance"]], ["playwright", ["playwrite", "playright"]],
-    ["precede", ["preceed", "presede"], "A short speech will ___ the dinner."], ["supersede", ["supercede", "superseed"]],
-    ["inoculate", ["innoculate", "inocculate"]], ["sacrilegious", ["sacreligious", "sacrilegous"]],
-    ["pharaoh", ["pharoah", "pharoh"]], ["minuscule", ["miniscule", "minisucle"]],
-    ["dilemma", ["dilemna", "dillema"]], ["embarrassment", ["embarassment", "embarrasment"]],
-    ["exhilarate", ["exhilerate", "exilarate"]], ["hierarchy", ["heirarchy", "hierachy"]],
-    ["hypocrisy", ["hypocracy", "hipocrisy"]], ["indispensable", ["indispensible", "indespensable"]],
-    ["irresistible", ["irresistable", "iresistible"]], ["miniature", ["miniture", "minature"]],
-    ["parliament", ["parliment", "parlament"]], ["pastime", ["pasttime", "pastim"]],
-    ["connoisseur", ["connoiseur", "conoisseur"]], ["camaraderie", ["comraderie", "camradery"]],
-    ["acquiesce", ["aquiesce", "acquiese"]],
-  ],
-  C2: [
-    ["hemorrhage", ["hemorrage", "hemmorhage"]], ["ophthalmologist", ["opthalmologist", "ophtalmologist"]],
-    ["silhouette", ["silhouete", "silouette"]], ["surveillance", ["surveilance", "survellance"]],
-    ["fluorescent", ["flourescent", "florescent"]], ["bourgeois", ["bourgois", "burgeois"]],
-    ["onomatopoeia", ["onomatopeia", "onomatopoea"]], ["rendezvous", ["rendevous", "rendezvou"]],
-    ["guerrilla", ["guerilla", "gurrilla"]], ["mnemonic", ["nemonic", "mneumonic"]],
-    ["pharmaceutical", ["pharmacutical", "pharmaceutcal"]], ["renaissance", ["renaisance", "rennaissance"]],
-    ["chauffeur", ["chauffer", "chaufeur"]], ["vicissitude", ["vicisitude", "vicissitute"]],
-    ["quintessential", ["quintesential", "quintessentual"]], ["chrysanthemum", ["crysanthemum", "chrysanthemem"]],
-  ],
-};
+import A1 from "./words/a1.js";
+import A2 from "./words/a2.js";
+import B1 from "./words/b1.js";
+import B2 from "./words/b2.js";
+import C1 from "./words/c1.js";
+import C2 from "./words/c2.js";
+
+// Word entry: { word, def, ex, miss[] }. Source files: public/js/words/*.js (validated by scripts/check-words.mjs).
+const parse = (src) => src.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+  const [word, def, ex, miss = ""] = l.split("|");
+  return { word, def, ex, miss: miss ? miss.split(",") : [] };
+});
+export const WORDS = { A1: parse(A1), A2: parse(A2), B1: parse(B1), B2: parse(B2), C1: parse(C1), C2: parse(C2) };
 
 // Classic mix-ups that cause embarrassing mistakes. a = answer, o = options.
 export const CONFUSABLES = [

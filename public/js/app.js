@@ -1,9 +1,10 @@
 // Parla v0.1 — single-page app. No build step, no framework.
 import { LEVELS, LEVEL_INFO, WORDS, CONFUSABLES, USUK_RULES, FUTURE_CHAPTERS } from "./content.js";
 import { icon, flag, landmark } from "./icons.js";
+import { RULES } from "./rules.js";
 
 export const APP_NAME = "Parla";
-const VERSION = "0.1.0";
+const VERSION = "0.2.0";
 const STORE_KEY = "lm.state.v1";
 const AUTH_KEY = "lm.auth.v1";
 const BOX_DAYS = [0, 1, 2, 4, 7, 15, 30]; // Leitner review intervals
@@ -43,11 +44,14 @@ function freshState(name) {
 
 // ---------------- word catalog ----------------
 const CATALOG = {};
-for (const lvl of LEVELS) for (const [w, miss = [], ctx] of WORDS[lvl]) CATALOG["w:" + w] = { key: "w:" + w, kind: "word", word: w, level: lvl, miss, ctx };
+for (const lvl of LEVELS) for (const e of WORDS[lvl]) CATALOG["w:" + e.word] = { key: "w:" + e.word, kind: "word", level: lvl, ...e, ctx: e.ex };
 CONFUSABLES.forEach((c, i) => { CATALOG["c:" + i] = { key: "c:" + i, kind: "confuse", word: c.a, level: "mix", ...c }; });
 for (const r of USUK_RULES) for (const [us, uk] of r.pairs) CATALOG["u:" + us] = { key: "u:" + us, kind: "usuk", word: us, us, uk, rule: r.id, level: "usuk" };
 
-const levelKeys = (lvl) => WORDS[lvl].map(([w]) => "w:" + w);
+for (const r of RULES) for (const [prompt, answer] of r.items) CATALOG[`r:${r.id}:${answer}`] = { key: `r:${r.id}:${answer}`, kind: "rule", word: answer, prompt, rule: r.id, level: "rule" };
+const ruleKeys = (id) => Object.keys(CATALOG).filter((k) => k.startsWith(`r:${id}:`));
+const typeFor = (e) => (e.kind === "usuk" ? "usuk-type" : e.kind === "confuse" ? "confuse" : e.kind === "rule" ? "rule" : "dictate");
+const levelKeys = (lvl) => WORDS[lvl].map((e) => "w:" + e.word);
 const stat = (k) => S.words[k] || { s: 0, c: 0, w: 0, b: 0, d: null };
 const isMastered = (k) => stat(k).b >= MASTERED_BOX;
 const isDue = (k) => { const st = S.words[k]; return st && st.d && st.d <= today() && st.b < 6; };
@@ -119,11 +123,12 @@ function say(text, { lang = S?.voice || "en-US", rate = 0.9 } = {}) {
   u.lang = lang; u.rate = rate; const v = voiceFor(lang); if (v) u.voice = v;
   speechSynthesis.speak(u);
 }
-function sayItem(it, slow = false) {
-  const rate = slow ? 0.55 : 0.9;
-  const lang = it.lang || "en-US";
-  if (it.entry.ctx) say(`${it.entry.word}. As in: ${it.entry.ctx.replace("___", it.entry.word)}`, { lang, rate });
-  else say(it.entry.word, { lang, rate });
+function sayItem(it, mode = "full") {
+  const lang = it.lang || "en-US", w = it.entry.word, ctx = it.entry.ctx;
+  if (mode === "slow") return say(w, { lang, rate: 0.5 });
+  if (mode === "sentence" && ctx) return say(ctx.replace("___", w), { lang, rate: 0.9 });
+  if (mode === "full" && ctx) return say(`${w}. ${ctx.replace("___", w)}. ${w}.`, { lang, rate: 0.88 });
+  say(w, { lang, rate: 0.9 });
 }
 
 // ---------------- letter diff ----------------
@@ -158,7 +163,7 @@ function distractors(entry) {
     () => w.replace(/able$/, "ible"), () => w.replace(/ible$/, "able"),
     () => { const i = 1 + Math.floor(Math.random() * (w.length - 2)); return w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2); },
   ];
-  for (const f of shuffle(muts)) { if (set.size >= 3) break; const v = f(); if (v && norm(v) !== norm(w)) set.add(v); }
+  for (const f of shuffle(muts)) { if (set.size >= 3) break; const v = f(); if (v && norm(v) !== norm(w) && !CATALOG["w:" + v]) set.add(v); }
   return [...set].slice(0, 2);
 }
 function gapPattern(entry) {
@@ -200,7 +205,9 @@ function buildMission() {
   const dueOther = due.filter((k) => CATALOG[k].kind !== "word").slice(0, 2);
   const fresh = newWordKeys(newN);
   let items = [...wordItems(shuffle([...dueWords, ...fresh]))];
-  for (const k of dueOther) items.push(makeItem(CATALOG[k], CATALOG[k].kind === "usuk" ? "usuk-type" : "confuse"));
+  for (const k of dueOther) items.push(makeItem(CATALOG[k], typeFor(CATALOG[k])));
+  const ruleNew = Object.keys(CATALOG).filter((k) => k.startsWith("r:") && !S.words[k]);
+  if (ruleNew.length) items.push(makeItem(CATALOG[pick(ruleNew, 1)[0]], "rule"));
   items.push(...confuseItems(dueOther.length ? 1 : 2));
   const usukNew = Object.keys(CATALOG).filter((k) => k.startsWith("u:") && !S.words[k]);
   items.push(...usukItems(pick(usukNew.length ? usukNew : Object.keys(CATALOG).filter((k) => k.startsWith("u:")), 2)));
@@ -228,12 +235,66 @@ function markDay(correct, total) {
   h.c += correct; h.t += total; S.history[today()] = h;
   const t = today();
   if (S.streak.last !== t) {
-    S.streak.count = S.streak.last && dayDiff(S.streak.last, t) === 1 ? S.streak.count + 1 : 1;
+    const gap = S.streak.last ? dayDiff(S.streak.last, t) : 99;
+    if (gap === 1) S.streak.count++;
+    else if (gap === 2 && (S.freezes || 0) > 0) { S.freezes--; S.streak.count++; S.flags = { ...(S.flags || {}), freezeUsed: t }; }
+    else S.streak.count = 1;
     S.streak.last = t; S.streak.best = Math.max(S.streak.best, S.streak.count);
   }
 }
 const dailyGoal = () => (S.minutes || 10) * 10;
-function streakNow() { return S.streak.last && dayDiff(S.streak.last, today()) <= 1 ? S.streak.count : 0; }
+function streakNow() {
+  if (!S.streak.last) return 0;
+  const d = dayDiff(S.streak.last, today());
+  return d <= 1 || (d === 2 && (S.freezes || 0) > 0) ? S.streak.count : 0;
+}
+
+// ----- weeks, freezes, badges -----
+function weekStart(date = new Date()) { const d = new Date(date); const wd = (d.getDay() + 6) % 7; d.setDate(d.getDate() - wd); return d.toLocaleDateString("en-CA"); }
+function weekDays() { const start = new Date(weekStart()); return [...Array(7)].map((_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d.toLocaleDateString("en-CA"); }); }
+const goalMet = (d) => (S.history[d]?.xp || 0) >= dailyGoal();
+const weekProgress = () => weekDays().filter(goalMet).length;
+const weeklyTarget = () => S.weeklyTarget || 5;
+function refreshWeek() {
+  const w = weekStart();
+  if (S.freezeWeek !== w) { S.freezes = 1; S.freezeWeek = w; }
+}
+
+const BADGES = [
+  { id: "placed", title: "First step", about: "Finish the placement test", test: () => !!S.placement },
+  { id: "mission", title: "On a mission", about: "Complete your first session", test: () => S.sessions >= 1 },
+  { id: "streak3", title: "Three in a row", about: "Reach a 3-day streak", test: () => S.streak.best >= 3 },
+  { id: "streak7", title: "One full week", about: "Reach a 7-day streak", test: () => S.streak.best >= 7 },
+  { id: "streak30", title: "Habit formed", about: "Reach a 30-day streak", test: () => S.streak.best >= 30 },
+  { id: "words25", title: "25 words", about: "Master 25 words", test: () => masteredCount() >= 25 },
+  { id: "words100", title: "100 words", about: "Master 100 words", test: () => masteredCount() >= 100 },
+  { id: "words500", title: "500 words", about: "Master 500 words", test: () => masteredCount() >= 500 },
+  { id: "perfect", title: "Flawless", about: "Score 100% in a session of 8 or more", test: () => !!S.flags?.perfect },
+  { id: "checkpoint", title: "Gatekeeper", about: "Pass a level checkpoint", test: () => (S.checkpoints || 0) >= 1 },
+  { id: "b2", title: "Upper intermediate", about: "Pass the B2 checkpoint", test: () => !!S.cpPassed?.B2 },
+  { id: "c1", title: "Advanced speller", about: "Pass the C1 checkpoint", test: () => !!S.cpPassed?.C1 },
+  { id: "bridge", title: "Both sides", about: "Master 20 US and UK pairs", test: () => Object.keys(S.words).filter((k) => k.startsWith("u:") && isMastered(k)).length >= 20 },
+  { id: "mixups", title: "No more mix-ups", about: "Master 15 classic mix-ups", test: () => Object.keys(S.words).filter((k) => k.startsWith("c:") && isMastered(k)).length >= 15 },
+  { id: "rules", title: "Rule maker", about: "Master every item in 3 spelling rules", test: () => RULES.filter((r) => ruleKeys(r.id).every(isMastered)).length >= 3 },
+  { id: "weekly", title: "Week won", about: "Hit your weekly goal", test: () => (S.weeksWon || 0) >= 1 },
+];
+function masteredCount() { return Object.keys(S.words).filter((k) => CATALOG[k] && isMastered(k)).length; }
+function checkBadges() {
+  S.badges = S.badges || {};
+  const fresh = BADGES.filter((b) => !S.badges[b.id] && b.test());
+  for (const b of fresh) S.badges[b.id] = today();
+  return fresh;
+}
+function checkWeek() {
+  const w = weekStart();
+  if (weekProgress() >= weeklyTarget() && S.weekWon !== w) { S.weekWon = w; S.weeksWon = (S.weeksWon || 0) + 1; addXP(100); return true; }
+  return false;
+}
+function weekDots(onDark = false) {
+  const labels = ["M", "T", "W", "T", "F", "S", "S"], t = today();
+  return `<div class="week" aria-label="${weekProgress()} of ${weeklyTarget()} goal days this week">${weekDays().map((d, i) =>
+    `<span class="day ${goalMet(d) ? "met" : ""} ${d === t ? "today" : ""} ${onDark ? "on-dark" : ""}" title="${d}">${labels[i]}</span>`).join("")}</div>`;
+}
 
 // ---------------- plan ----------------
 function buildPlan() {
@@ -281,7 +342,7 @@ function render() {
   if (!S) return renderWelcome();
   if (run) return renderExercise();
   if (!S.placement && view.name !== "placement-intro") return renderPlacementIntro();
-  const screens = { home: renderHome, practice: renderPractice, words: renderWords, progress: renderProgress, plan: renderPlanSetup, "placement-intro": renderPlacementIntro, usuk: renderUsukRule, summary: renderSummary };
+  const screens = { home: renderHome, practice: renderPractice, words: renderWords, progress: renderProgress, plan: renderPlanSetup, "placement-intro": renderPlacementIntro, usuk: renderUsukRule, lesson: renderLesson, summary: renderSummary };
   (screens[view.name] || renderHome)();
 }
 
@@ -386,7 +447,7 @@ function startRun(session) { run = { ...session, i: 0, score: 0, answered: false
 
 const KIND_LABEL = {
   dictate: "Listen and type", choose: "Pick the correct spelling", fill: "Fill the gaps", cover: "Look, cover, write",
-  confuse: "Choose the right word", "usuk-pick": "US or UK?", "usuk-type": "Switch the spelling",
+  confuse: "Choose the right word", rule: "Apply the rule", "usuk-pick": "US or UK?", "usuk-type": "Switch the spelling",
 };
 
 function renderExercise() {
@@ -398,8 +459,9 @@ function renderExercise() {
   switch (it.type) {
     case "dictate":
       body = `<p class="ex-prompt">Type the word you hear.</p>
+        ${e.def ? `<p class="muted" style="margin-top:6px">Meaning: ${esc(e.def)}</p>` : ""}
         <div class="speak"><button class="speak-main" data-act="say" aria-label="Play word">${icon("speaker")}</button>
-        <button class="btn ghost small speak-slow" data-act="slow">Slower</button></div>${answerBox()}`; break;
+        <div style="display:grid;gap:8px;align-content:center"><button class="btn ghost small" data-act="slow">Slower</button>${e.ctx ? `<button class="btn ghost small" data-act="sentence">In a sentence</button>` : ""}</div></div>${answerBox()}`; break;
     case "fill":
       body = `<p class="ex-prompt">Complete the word.</p>
         <div style="margin:22px 0">${tilesHTML([...it.pattern].map((c) => ({ c: c === "_" ? " " : c, t: c === "_" ? "missing" : "hint" })))}</div>
@@ -412,6 +474,10 @@ function renderExercise() {
     case "choose":
       body = `<p class="ex-prompt">Which spelling is correct?</p>
         <div class="speak" style="margin:18px 0"><button class="btn ghost small" data-act="say">${icon("speaker")} Hear it</button></div>${optionsHTML(it.options)}`; break;
+    case "rule": {
+      const r = RULES.find((x) => x.id === e.rule);
+      body = `<p class="muted">${esc(r.title)}</p><p class="ex-prompt" style="margin:10px 0 24px;font-size:32px">${esc(e.prompt)}</p>${answerBox("Type the full word")}`; break;
+    }
     case "confuse":
       body = `<p class="ex-sentence">${esc(e.s).replace("___", '<span class="blank">?</span>')}</p><div style="height:22px"></div>${optionsHTML(it.options)}`; break;
     case "usuk-pick": {
@@ -457,8 +523,9 @@ function wireExercise(it) {
     if (run.kind === "placement") { run = null; return go("placement-intro"); }
     if (run.log.length === 0 || confirm("End this session? Answers so far are saved.")) { run = null; save(); go("home"); }
   };
-  q('[data-act="say"]')?.addEventListener("click", () => sayItem(it));
-  q('[data-act="slow"]')?.addEventListener("click", () => sayItem(it, true));
+  q('[data-act="say"]')?.addEventListener("click", () => sayItem(it, "word"));
+  q('[data-act="slow"]')?.addEventListener("click", () => sayItem(it, "slow"));
+  q('[data-act="sentence"]')?.addEventListener("click", () => sayItem(it, "sentence"));
   if (it.type === "dictate") setTimeout(() => sayItem(it), 250);
   if (it.type === "cover") {
     q('[data-act="cover"]').onclick = () => { q("#cover-zone").innerHTML = tilesHTML([...it.entry.word].map(() => ({ c: " ", t: "hint" }))); q("#cover-go").remove(); q("#cover-input").hidden = false; q("#ans").focus(); };
@@ -496,6 +563,8 @@ function answer(it, value, btn) {
   const typed = !btn;
   let extra = "";
   if (it.type === "confuse") extra = `<p>${esc(it.entry.why)}</p>`;
+  if (it.entry.kind === "word" && it.entry.def) extra = `<p><strong>${esc(it.entry.word)}</strong>: ${esc(it.entry.def)}</p><p class="muted small" style="margin-top:4px">${esc(it.entry.ex.replace("___", it.entry.word))}</p>`;
+  if (it.type === "rule") { const r = RULES.find((x) => x.id === it.entry.rule); extra = `<p><strong>${esc(r.title)}:</strong> ${esc(r.rule)}</p>`; }
   if (it.type.startsWith("usuk")) { const r = USUK_RULES.find((x) => x.id === it.entry.rule); extra = `<p><strong>${esc(r.title)}:</strong> ${esc(r.tip)}</p><p class="muted small" style="margin-top:6px">US ${esc(it.entry.us)} · UK ${esc(it.entry.uk)}</p>`; }
   fb.innerHTML = `<div class="feedback ${ok ? "ok" : "bad"}" role="status">
     <h3>${ok ? pickPraise() : "Not quite"}</h3>
@@ -528,10 +597,14 @@ function finishRun() {
   markDay(correct, total);
   S.sessions++;
   let unlocked = null;
-  if (r.kind === "checkpoint" && total && correct / total >= 0.8) { S.passed[r.level] = true; unlocked = r.level; addXP(50); r.xp += 50; }
+  if (r.kind === "checkpoint" && total && correct / total >= 0.8) { S.passed[r.level] = true; unlocked = r.level; S.checkpoints = (S.checkpoints || 0) + 1; S.cpPassed = { ...(S.cpPassed || {}), [r.level]: true }; addXP(50); r.xp += 50; }
+  if (total >= 8 && correct === total) S.flags = { ...(S.flags || {}), perfect: true };
   if (r.kind === "mission") { addXP(20); r.xp += 20; }
+  const weekWon = checkWeek();
+  const badges = checkBadges();
+  const froze = S.flags?.freezeUsed === today();
   save();
-  view = { name: "summary", result: { ...r, correct, total, unlocked } };
+  view = { name: "summary", result: { ...r, correct, total, unlocked, badges, weekWon, froze } };
   render(); window.scrollTo(0, 0);
 }
 
@@ -545,10 +618,17 @@ function renderSummary() {
     <div class="stack"><div class="big-num">${pct}%</div><h1>${headline}</h1>
       <p class="lede" style="margin:0 auto">${r.correct} of ${r.total} correct · +${r.xp} XP${isCheck && !r.unlocked ? " · you need 80% to pass" : ""}</p></div>
     ${r.unlocked ? `<div class="card"><h3>${LEVEL_INFO[r.unlocked].name} complete</h3><p class="muted" style="margin-top:6px">Next up: ${workingLevel()}. Keep the streak going.</p></div>` : ""}
+    ${r.weekWon ? `<div class="card"><h3>Weekly goal reached</h3><p class="muted" style="margin-top:6px">${weeklyTarget()} goal days this week. +100 XP.</p></div>` : ""}
+    ${r.froze ? `<div class="card"><h3>Streak saved</h3><p class="muted" style="margin-top:6px">You missed a day, so your weekly streak freeze kept your streak alive.</p></div>` : ""}
+    ${r.badges?.length ? `<div class="badges">${r.badges.map((b) => badgeHTML(b, true)).join("")}</div>` : ""}
     ${missed.length ? `<div style="text-align:left"><h3 style="margin-bottom:12px">Words to review</h3><ul class="list">${missed.map((m) => `<li><div class="row"><span class="word grow">${esc(m.kind === "usuk" ? `${m.us} / ${m.uk}` : m.word)}</span><button class="icon-btn" data-say="${esc(m.word)}" aria-label="Hear ${esc(m.word)}">${icon("speaker")}</button></div></li>`).join("")}</ul><p class="muted small" style="margin-top:8px">These come back in your next missions until you get them right.</p></div>` : ""}
     <div class="ex-actions"><button class="btn" data-go="home">Back to journey</button></div>
   </div>`);
   wireCommon();
+}
+
+function badgeHTML(b, earned) {
+  return `<div class="badge ${earned ? "earned" : ""}">${icon(earned ? "medal" : "lock")}<div><div class="title">${esc(b.title)}</div><div class="sub">${esc(b.about)}</div></div></div>`;
 }
 
 function renderPlanSetup() {
@@ -605,12 +685,21 @@ function renderHome() {
     <div class="stack"><h1>${greeting()}, ${esc(S.name)}</h1></div>
     <section class="mission" aria-label="Today's mission">
       <div class="stack"><h2>Today's mission</h2><p>${xpToday >= goal ? "Daily goal reached. Extra practice still counts." : `${goal - xpToday} XP to your daily goal. About ${S.minutes} minutes.`}</p>
-        <div><button class="btn" data-act="mission">${xpToday ? "Keep going" : "Start"}</button></div></div>
+      </div>
       <svg class="ring" viewBox="0 0 76 76" role="img" aria-label="${Math.round(ratio * 100)}% of daily goal"><circle class="track" cx="38" cy="38" r="30"/><circle class="fill" cx="38" cy="38" r="30" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - ratio)}"/><text x="38" y="44" text-anchor="middle">${Math.round(ratio * 100)}%</text></svg>
+      <div class="mission-week stack">${weekDots(true)}
+        <p class="small">${weekProgress()} of ${weeklyTarget()} goal days this week${(S.freezes || 0) > 0 ? ". One streak freeze ready." : ""}</p>
+        <div><button class="btn" data-act="mission">${xpToday ? "Keep going" : "Start"}</button></div></div>
     </section>
 
     <section class="chapter"><div class="chapter-head"><div><h2>Spelling path</h2><p>American spelling, level by level. Pass each checkpoint with 80%.</p></div></div>
       <div class="path">${levelNodes}</div></section>
+
+    <section class="chapter"><div class="chapter-head"><div><h2>Spelling rules</h2><p>Learn the rule once, spell hundreds of words right.</p></div></div>
+      <div class="path">${RULES.map((r) => { const ks = ruleKeys(r.id), m = ks.filter(isMastered).length, done = m === ks.length;
+        return `<div class="node ${done ? "done" : "current"}"><div class="node-dot" style="${done ? "" : "background:var(--cobalt-tint);color:var(--cobalt)"}">${done ? icon("check") : `${m}/${ks.length}`}</div>
+        <div class="node-body"><div><div class="title">${esc(r.title)}</div><div class="sub">${esc(r.examples.slice(0, 3).map((x) => x[0]).join(", "))}</div></div>
+        <div class="node-actions"><button class="btn ghost small" data-lesson="${r.id}">Learn</button></div></div></div>`; }).join("")}</div></section>
 
     <section class="chapter"><div class="chapter-head"><div><h2>Classic mix-ups</h2><p>The mistakes people notice: their, there, they're and friends.</p></div></div>
       <div class="path"><div class="node current"><div class="node-dot" style="background:var(--gold);color:#fff">${icon("alert")}</div>
@@ -654,15 +743,30 @@ function renderUsukRule() {
   wireCommon();
 }
 
+function renderLesson() {
+  const r = RULES.find((x) => x.id === view.rule);
+  const ks = ruleKeys(r.id), m = ks.filter(isMastered).length;
+  page(`<div class="stack-lg" style="max-width:600px;margin:0 auto">
+    <button class="btn quiet" data-go="home" style="padding-left:0">${icon("back")} Journey</button>
+    <div class="stack"><span class="tag">${r.level} · ${m} of ${ks.length} mastered</span><h1>${esc(r.title)}</h1><p class="lede">${esc(r.rule)}</p></div>
+    <section><h3 style="margin-bottom:12px">Examples</h3>
+      <ul class="list">${r.examples.map(([a, b]) => `<li><div class="row"><span class="word grow">${esc(a)}</span><span class="muted">${esc(b)}</span></div></li>`).join("")}</ul></section>
+    <section class="card"><h3 style="margin-bottom:10px">Watch out</h3><ul style="margin:0;padding-left:20px;line-height:1.7">${r.exceptions.map((x) => `<li>${esc(x)}</li>`).join("")}</ul></section>
+    <button class="btn block" data-act="practice">Practice this rule</button>
+  </div>`);
+  $app.querySelector('[data-act="practice"]').onclick = () => startRun({ kind: "rule", title: r.title, items: shuffle(ks).map((k) => makeItem(CATALOG[k], "rule")) });
+  wireCommon();
+}
+
 // ----- flashcards (self-graded) -----
 function startFlash(keys, title) { view = { name: "flash", keys: shuffle(keys), i: 0, title, got: 0, back: view.name === "usuk" ? { name: "usuk", rule: view.rule } : { name: view.name } }; renderFlash(); }
 function renderFlash() {
   const v = view, k = v.keys[v.i];
-  if (!k) { markDay(v.got, v.keys.length); save(); toast(`Flashcards done: ${v.got} of ${v.keys.length} known.`); view = v.back; return render(); }
+  if (!k) { markDay(v.got, v.keys.length); checkWeek(); checkBadges().forEach((b) => setTimeout(() => toast(`Badge earned: ${b.title}`), 600)); save(); toast(`Flashcards done: ${v.got} of ${v.keys.length} known.`); view = v.back; return render(); }
   const e = CATALOG[k], isUsuk = e.kind === "usuk";
   const front = isUsuk ? `<span class="side">${flag("us")} American</span><div class="flash-word">${esc(e.us)}</div><span class="muted small">Tap to see the British spelling</span>`
     : `<button class="speak-main" data-say="${esc(e.word)}" aria-label="Play word">${icon("speaker")}</button><span class="muted">Spell it in your head, then tap the card</span>`;
-  const back = isUsuk ? `<span class="side">${flag("uk")} British</span><div class="flash-word">${esc(e.uk)}</div>` : `${wordTiles(e.word, "ok")}`;
+  const back = isUsuk ? `<span class="side">${flag("uk")} British</span><div class="flash-word">${esc(e.uk)}</div>` : `${wordTiles(e.word, "ok")}${e.def ? `<p class="muted">${esc(e.def)}</p>` : ""}`;
   page(`<div class="ex">
     <div class="ex-top"><button class="icon-btn" data-act="quit" aria-label="Close">${icon("close")}</button>
       <div class="bar"><span style="width:${Math.round((v.i / v.keys.length) * 100)}%"></span></div><span class="muted small">${v.i + 1}/${v.keys.length}</span></div>
@@ -686,6 +790,7 @@ function renderPractice() {
     ["eye", "Look, cover, write", "The classic memory method", () => startRun({ kind: "practice", title: "Look, cover, write", items: wordItems(practiceKeys(8), ["cover"]) })],
     ["list", "Pick the spelling", "Spot the correct one", () => startRun({ kind: "practice", title: "Quiz", items: wordItems(practiceKeys(10), ["choose"]) })],
     ["puzzle", "Fill the gaps", "Find the missing letters", () => startRun({ kind: "practice", title: "Fill the gaps", items: wordItems(practiceKeys(10), ["fill"]) })],
+    ["ruler", "Spelling rules", "Apply the rules you learned", () => startRun({ kind: "rule", title: "Spelling rules", items: pick(Object.keys(CATALOG).filter((k) => k.startsWith("r:")), 10).map((k) => makeItem(CATALOG[k], "rule")) })],
     ["alert", "Classic mix-ups", "their, there, they're…", () => startRun({ kind: "mix", title: "Mix-ups", items: confuseItems(10) })],
     ["globe", "US ⇄ UK", "Flashcards for both spellings", () => startFlash(pick(Object.keys(CATALOG).filter((k) => k.startsWith("u:")), 12), "US and UK")],
   ];
@@ -714,8 +819,8 @@ function renderWords() {
   const weak = weakest(20);
   const learned = Object.entries(S.words).filter(([k]) => CATALOG[k] && isMastered(k)).sort((a, b) => b[1].l - a[1].l);
   const row = (k, st, extra = "") => { const e = CATALOG[k]; return `<li><div class="row"><div class="grow"><div class="word">${esc(label(e))}</div>
-    <div class="sub">${e.kind === "word" ? e.level : e.kind === "usuk" ? "US / UK" : "Mix-up"} · ${st.c} of ${st.s} correct</div></div>${extra}
-    ${e.kind !== "confuse" ? `<button class="icon-btn" data-say="${esc(e.word)}" aria-label="Hear ${esc(e.word)}">${icon("speaker")}</button>` : ""}</div></li>`; };
+    <div class="sub">${e.kind === "word" ? e.level : e.kind === "usuk" ? "US / UK" : e.kind === "rule" ? "Spelling rule" : "Mix-up"} · ${st.c} of ${st.s} correct</div></div>${extra}
+    ${e.kind === "word" || e.kind === "usuk" || e.kind === "rule" ? `<button class="icon-btn" data-say="${esc(e.word)}" aria-label="Hear ${esc(e.word)}">${icon("speaker")}</button>` : ""}</div></li>`; };
   page(`<div class="stack-lg">
     <div class="stack"><h1>Your words</h1><p class="lede">${learned.length} mastered · ${weak.length} need work</p></div>
     <section><div class="section-title"><h2>Weakest words</h2>${weak.length ? `<button class="btn small" data-act="drill">Drill these</button>` : ""}</div>
@@ -726,7 +831,7 @@ function renderWords() {
   </div>`);
   $app.querySelector('[data-act="drill"]')?.addEventListener("click", () => {
     const keys = weak.map((x) => x.key).slice(0, 10);
-    startRun({ kind: "practice", title: "Weak words", items: keys.map((k, i) => { const e = CATALOG[k]; return makeItem(e, e.kind === "usuk" ? "usuk-type" : e.kind === "confuse" ? "confuse" : i % 2 ? "dictate" : "cover"); }) });
+    startRun({ kind: "practice", title: "Weak words", items: keys.map((k, i) => { const e = CATALOG[k]; return makeItem(e, e.kind === "word" ? (i % 2 ? "dictate" : "cover") : typeFor(e)); }) });
   });
   wireCommon();
 }
@@ -756,6 +861,11 @@ function renderProgress() {
         ${days.map((x, i) => { const h = Math.max(3, (x.xp / max) * 100); return `<rect class="${x.xp ? "b" : "z"}" x="${i * 30 + 4}" y="${120 - h}" width="22" height="${h}" rx="5"><title>${x.d}: ${x.xp} XP</title></rect>`; }).join("")}
         <text x="0" y="138">${fmtDate(new Date(days[0].d))}</text><text x="420" y="138" text-anchor="end">Today</text>
       </svg><p class="muted small">Dashed line: your daily goal (${dailyGoal()} XP)</p></section>
+    <section><div class="section-title"><h2>This week</h2><p>${weekProgress()} of ${weeklyTarget()} goal days</p></div>
+      <div class="card">${weekDots()}<div class="seg" style="margin-top:14px" role="group" aria-label="Weekly goal">${[3, 4, 5, 6, 7].map((n) => `<button data-wk="${n}" aria-pressed="${weeklyTarget() === n}">${n} days</button>`).join("")}</div>
+      <p class="muted small" style="margin-top:10px">You get one streak freeze each week. It saves your streak if you miss a single day.</p></div></section>
+    <section><div class="section-title"><h2>Badges</h2><p>${Object.keys(S.badges || {}).length} of ${BADGES.length}</p></div>
+      <div class="badges">${BADGES.map((b) => badgeHTML(b, !!S.badges?.[b.id])).join("")}</div></section>
     <section><div class="section-title"><h2>Levels</h2><p>Words mastered per level</p></div>
       <ul class="list">${LEVELS.map((l) => { const k = levelKeys(l), m = k.filter(isMastered).length; return `<li><div class="row"><span class="lvl-badge ${S.passed[l] ? "done" : l === workingLevel() ? "now" : ""}">${l}</span><div class="grow"><div class="title">${LEVEL_INFO[l].name}</div><div class="bar ${S.passed[l] ? "mint" : ""}" style="margin-top:8px"><span style="width:${Math.round((m / k.length) * 100)}%"></span></div></div><span class="muted small">${m}/${k.length}</span></div></li>`; }).join("")}</ul></section>
     <section class="card raised"><div class="section-title" style="margin-top:0"><h3>How levels compare</h3><p>Approximate</p></div>
@@ -770,6 +880,7 @@ function renderProgress() {
         <li><div class="row"><div class="grow"><div class="title">Sync code</div><div class="sub">${AUTH ? `Use <strong class="word">${esc(AUTH.syncCode)}</strong> to open your progress on another device. Keep it private.` : "Not synced yet. Connect to the internet to back up your progress."}</div></div>${AUTH ? `<button class="btn ghost small" data-act="copy">Copy</button>` : `<button class="btn ghost small" data-act="sync">Sync now</button>`}</div></li>
         <li><div class="row"><div class="grow"><div class="title">Dictation voice</div><div class="sub">Accent used for spelling words</div></div>
           <div class="seg"><button data-voice="en-US" aria-pressed="${S.voice !== "en-GB"}">US</button><button data-voice="en-GB" aria-pressed="${S.voice === "en-GB"}">UK</button></div></div></li>
+        ${window.matchMedia("(display-mode: standalone)").matches ? "" : `<li><div class="row"><div class="grow"><div class="title">Install Parla</div><div class="sub">${/iPhone|iPad/.test(navigator.userAgent) ? "In Safari, tap Share, then Add to Home Screen." : "Add Parla to your home screen. It works offline too."}</div></div>${/iPhone|iPad/.test(navigator.userAgent) ? "" : `<button class="btn ghost small" data-act="install">Install</button>`}</div></li>`}
         <li><div class="row"><div class="grow"><div class="title">Retake placement test</div><div class="sub">Your word history stays</div></div><button class="btn ghost small" data-act="retake">Retake</button></div></li>
         <li><div class="row"><div class="grow"><div class="title">Use a different learner</div><div class="sub">Sign out on this device. Restore anytime with the sync code.</div></div><button class="btn ghost small" data-act="signout">Sign out</button></div></li>
       </ul><p class="muted small" style="margin-top:12px">${APP_NAME} v${VERSION}</p></section>
@@ -778,8 +889,10 @@ function renderProgress() {
   on("rename", () => { const n = prompt("Your name", S.name); if (n && n.trim()) { S.name = n.trim().slice(0, 40); save(); render(); } });
   on("copy", () => navigator.clipboard?.writeText(AUTH.syncCode).then(() => toast("Sync code copied")));
   on("sync", async () => { await ensureAccount(); render(); });
+  on("install", async () => { if (installEvent) { installEvent.prompt(); installEvent = null; } else toast("Use your browser menu: Install app or Add to Home Screen."); });
   on("retake", () => { if (confirm("Retake the placement test? Your level will be set again.")) { S.placement = null; S.passed = {}; save(); go("placement-intro"); } });
   on("signout", () => { if (confirm(AUTH ? `Sign out? Write down your sync code first: ${AUTH.syncCode}` : "Sign out? This progress is not synced and will be lost.")) { pushCloud(); store.del(STORE_KEY); store.del(AUTH_KEY); S = null; AUTH = null; render(); } });
+  $app.querySelectorAll("[data-wk]").forEach((b) => b.onclick = () => { S.weeklyTarget = +b.dataset.wk; save(); render(); });
   $app.querySelectorAll("[data-voice]").forEach((b) => b.onclick = () => { S.voice = b.dataset.voice; save(); render(); say("This is your dictation voice.", { lang: S.voice }); });
   wireCommon();
 }
@@ -791,6 +904,7 @@ function wireCommon() {
   $app.querySelector('[data-act="mix"]')?.addEventListener("click", () => startRun({ kind: "mix", title: "Mix-ups", items: confuseItems(10) }));
   $app.querySelectorAll("[data-practice]").forEach((b) => b.addEventListener("click", () => startRun(levelSession(b.dataset.practice))));
   $app.querySelectorAll("[data-check]").forEach((b) => b.addEventListener("click", () => startRun(levelSession(b.dataset.check, true))));
+  $app.querySelectorAll("[data-lesson]").forEach((b) => b.addEventListener("click", () => go("lesson", { rule: b.dataset.lesson })));
   $app.querySelectorAll("[data-rule]").forEach((b) => b.addEventListener("click", () => go("usuk", { rule: b.dataset.rule })));
 }
 
@@ -798,7 +912,14 @@ function wireCommon() {
 S = store.get(STORE_KEY);
 AUTH = store.get(AUTH_KEY);
 if (S && S.daily?.date !== today()) S.daily = { date: today(), xp: 0 };
+if (S) { refreshWeek(); if (checkBadges().length) store.set(STORE_KEY, S); }
 render();
 if (S) { pullCloud(); if (!AUTH) ensureAccount(); }
-window.addEventListener("online", () => { if (S) { ensureAccount(); pushCloud(); } });
+window.addEventListener("online", () => { if (S) { ensureAccount(); pushCloud(); toast("Back online. Progress synced."); } });
+window.addEventListener("offline", () => toast("You're offline. Keep practicing; progress syncs when you reconnect."));
+if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "localhost") {
+  navigator.serviceWorker?.register("/sw.js").catch(() => {});
+}
+let installEvent = null;
+window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvent = e; });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && S) pushCloud(); });
