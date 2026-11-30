@@ -36,11 +36,12 @@ Status: Idea → Planned → In progress → Done. Priority: Must, Should, Could
 
 | # | Feature | Priority | Status |
 |---|---|---|---|
-| F-031 | Fix mobile sizes after sign-in (mixed big and small text) and show "Parla" on the welcome screen instead of "Spell it" | Must | Planned |
-| F-032 | App-like fit on iPhone: each screen fits one page without scrolling where possible (safe areas, compact spacing) | Must | Planned |
-| F-033 | Account page: show and edit name, show sync code, generate a code to sign in on a new device | Must | Planned |
-| F-034 | Inline mistake highlighting: mark wrong, missing and extra letters inside the word you typed, readable at a glance | Must | Planned |
-| F-035 | Retro redesign: new style and feel (needs a decision record, replaces Apple-inspired look) | Should | Idea (style to choose) |
+| F-031 | Fix mobile sizes after sign-in (mixed big and small text) and show "Parla" on the welcome screen instead of "Spell it" | Must | Done |
+| F-032 | App-like fit on iPhone: each screen fits one page without scrolling where possible (safe areas, compact spacing) | Must | Done |
+| F-033 | Account page: show and edit name, show sync code, generate a code to sign in on a new device | Must | Done |
+| F-034 | Inline mistake highlighting: mark wrong, missing and extra letters inside the word you typed, readable at a glance | Must | Done |
+| F-035 | Retro redesign: new style and feel (needs a decision record, replaces Apple-inspired look) | Should | Idea (style to choose), moved to 0.2.2 |
+| F-036 | More natural voice: replace robotic browser voice (free option: Cloudflare Workers AI text-to-speech, best device voices as fallback) | Must | Planned (0.2.2) |
 
 ## Later (ideas, not yet planned in detail)
 

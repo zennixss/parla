@@ -4,7 +4,7 @@ import { icon, flag, landmark } from "./icons.js";
 import { RULES } from "./rules.js";
 
 export const APP_NAME = "Parla";
-const VERSION = "0.2.0";
+const VERSION = "0.2.1";
 const STORE_KEY = "lm.state.v1";
 const AUTH_KEY = "lm.auth.v1";
 const BOX_DAYS = [0, 1, 2, 4, 7, 15, 30]; // Leitner review intervals
@@ -95,7 +95,7 @@ async function pullCloud(force = false) {
     if (r.ok && r.data.state && (force || r.data.updatedAt > (S?.updatedAt || 0))) {
       S = r.data.state; store.set(STORE_KEY, S); render();
     } else if (r.status === 401) {
-      toast("This device was signed out. Restore with your sync code in Progress.");
+      toast("This device was signed out. Sign in again with your sync code.");
     }
   } catch { }
 }
@@ -142,7 +142,7 @@ function diffTiles(typed, target) {
   const out = []; let i = m, j = n;
   while (i > 0 || j > 0) {
     if (i > 0 && j > 0 && D[i][j] === D[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1)) {
-      out.unshift(A[i - 1] === B[j - 1] ? { c: b[j - 1], t: "ok" } : { c: b[j - 1], t: "bad" }); i--; j--;
+      out.unshift(A[i - 1] === B[j - 1] ? { c: b[j - 1], t: "ok" } : { c: b[j - 1], u: a[i - 1], t: "bad" }); i--; j--;
     } else if (j > 0 && D[i][j] === D[i][j - 1] + 1) { out.unshift({ c: b[j - 1], t: "missing" }); j--; }
     else { out.unshift({ c: a[i - 1], t: "extra" }); i--; }
   }
@@ -150,6 +150,18 @@ function diffTiles(typed, target) {
 }
 const tilesHTML = (cells, cls = "") => `<div class="tiles reveal ${cls}" aria-hidden="true">${cells.map((x, i) => `<span class="tile ${x.t || ""}" style="animation-delay:${i * 28}ms">${x.c === " " ? "&nbsp;" : esc(x.c)}</span>`).join("")}</div>`;
 const wordTiles = (w, t = "ok", cls = "") => tilesHTML([...w].map((c) => ({ c, t })), cls);
+// Tiles sized to fit one row on any phone. A wrong letter shows the right one, with what you typed crossed out in the corner.
+const fitTiles = (cells, cls = "") => `<div class="tiles fit reveal ${cls}" style="--n:${Math.max(cells.length, 6)}" aria-hidden="true">${cells.map((x, i) =>
+  `<span class="tile ${x.t || ""}" style="animation-delay:${i * 28}ms">${x.c === " " ? "&nbsp;" : esc(x.c)}${x.t === "bad" && x.u ? `<span class="was">${esc(x.u)}</span>` : ""}</span>`).join("")}</div>`;
+function markedAnswer(value, target) {
+  const cells = diffTiles(value, target);
+  const has = (t) => cells.some((x) => x.t === t);
+  const legend = [has("bad") && `<span><i class="k-bad"></i>wrong letter</span>`, has("missing") && `<span><i class="k-miss"></i>missing</span>`, has("extra") && `<span><i class="k-extra"></i>remove</span>`].filter(Boolean).join("");
+  return `<div class="mark" role="img" aria-label="You typed ${esc(value.trim())}. Correct spelling: ${esc(target)}">
+    <p class="mark-label" style="margin-top:0">Your answer, fixed in place</p>${fitTiles(cells)}
+    <div class="legend">${legend}</div>
+    <p class="mark-label">Correct</p>${fitTiles([...target].map((c) => ({ c, t: "ok" })))}</div>`;
+}
 
 // ---------------- exercise generation ----------------
 function distractors(entry) {
@@ -320,12 +332,14 @@ function toast(msg) {
 }
 function go(name, extra = {}) { view = { name, ...extra }; run = null; render(); window.scrollTo(0, 0); }
 
+const brand = (cls = "") => `<div class="brand ${cls}"><img class="brand-mark" src="/icon.svg" alt="">${APP_NAME}</div>`;
 function topBar() {
   const lvl = placedLevel() || "—";
   return `<header class="top"><div class="top-inner">
     <div class="brand"><img class="brand-mark" src="/icon.svg" alt="">${APP_NAME}</div>
     <span class="stat-chip chip-streak" title="Day streak">${icon("flame")}${streakNow()}<span class="sr-only"> day streak</span></span>
     <span class="stat-chip chip-level" title="Your level">${esc(lvl)}<span class="sr-only"> level</span></span>
+    <button class="avatar" data-go="account" aria-label="Account" ${view.name === "account" ? 'aria-current="page"' : ""}>${esc((S?.name || "?").trim().charAt(0).toUpperCase())}</button>
   </div></header>`;
 }
 function tabBar() {
@@ -342,31 +356,31 @@ function render() {
   if (!S) return renderWelcome();
   if (run) return renderExercise();
   if (!S.placement && view.name !== "placement-intro") return renderPlacementIntro();
-  const screens = { home: renderHome, practice: renderPractice, words: renderWords, progress: renderProgress, plan: renderPlanSetup, "placement-intro": renderPlacementIntro, usuk: renderUsukRule, lesson: renderLesson, summary: renderSummary };
+  const screens = { home: renderHome, practice: renderPractice, words: renderWords, progress: renderProgress, plan: renderPlanSetup, "placement-intro": renderPlacementIntro, usuk: renderUsukRule, lesson: renderLesson, summary: renderSummary, account: renderAccount };
   (screens[view.name] || renderHome)();
 }
 
 function renderWelcome(restore = false) {
-  const hero = "Spell it".split("");
+  const hero = APP_NAME.split("");
   $app.innerHTML = `<div class="welcome stack-lg">
-    <div class="tiles hero" aria-hidden="true">${hero.map((c, i) => c === " " ? `<span class="gap"></span>` : `<span class="tile ${i < 5 ? "lit" : ""}" style="animation-delay:${i * 70}ms">${c}</span>`).join("")}</div>
+    <div class="tiles hero" aria-hidden="true">${hero.map((c, i) => c === " " ? `<span class="gap"></span>` : `<span class="tile ${i === 0 ? "lit" : ""}" style="animation-delay:${i * 70}ms">${c}</span>`).join("")}</div>
     <div class="stack">
       <h1>Stop the typos. Spell English with confidence.</h1>
-      <p class="lede">A short placement test finds your level on the CEFR scale (A1 to C2). Then you get a daily plan to reach your goal, in American spelling with British variants.</p>
+      <p class="lede">A 5-minute test finds your CEFR level (A1 to C2). Then you get a daily plan, in American spelling with British variants.</p>
     </div>
     ${restore ? `
     <form class="stack" id="restore-form">
-      <div class="field"><label for="code">Sync code</label>
+      <div class="field"><label for="code">Your sync code</label>
         <input class="input" id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-2345" maxlength="9" required></div>
       <p class="error" id="err" role="alert"></p>
-      <button class="btn block" type="submit">Restore progress</button>
+      <button class="btn block" type="submit">Sign in</button>
       <button class="btn quiet block" type="button" data-act="new">I'm new here</button>
     </form>` : `
     <form class="stack" id="name-form">
       <div class="field"><label for="name">What should we call you?</label>
         <input class="input" id="name" autocomplete="given-name" maxlength="40" placeholder="Your first name" required></div>
       <button class="btn block" type="submit">Continue</button>
-      <button class="btn quiet block" type="button" data-act="restore">I have a sync code</button>
+      <button class="btn quiet block" type="button" data-act="restore">I already use Parla (sign in with a code)</button>
     </form>`}
   </div>`;
   const f = document.getElementById(restore ? "restore-form" : "name-form");
@@ -395,10 +409,10 @@ function renderWelcome(restore = false) {
 
 function renderPlacementIntro() {
   view = { name: "placement-intro" };
-  page(`<div class="stack-lg" style="max-width:560px;margin:0 auto;padding-top:20px">
+  page(`${brand("brand-bare")}<div class="stack-lg" style="max-width:560px;margin:0 auto">
     <div class="stack">
       <h1>Hi ${esc(S.name)}. Let's find your level.</h1>
-      <p class="lede">You'll hear words and type them, and pick correct spellings. It adapts as you go and takes about 5 minutes.</p>
+      <p class="lede">Hear words and type them, then pick correct spellings. About 5 minutes.</p>
     </div>
     <ul class="list">
       <li><div class="row">${icon("headphones")}<div class="grow"><div class="title">Turn your sound on</div><div class="sub">Headphones help. Test the voice first.</div></div><button class="btn ghost small" data-act="test">Test voice</button></div></li>
@@ -558,7 +572,13 @@ function answer(it, value, btn) {
   if (btn) {
     $app.querySelectorAll(".option").forEach((b) => { b.disabled = true; if (norm(b.dataset.opt) === norm(target)) b.classList.add(ok ? "picked-ok" : "reveal-ok"); });
     if (!ok) btn.classList.add("picked-bad");
-  } else { const inp = $app.querySelector("#ans"); inp.readOnly = true; }
+  } else {
+    const inp = $app.querySelector("#ans"); inp.readOnly = true;
+    // Show the result where the learner typed: the input becomes the marked word.
+    if (!ok) inp.closest("form").insertAdjacentHTML("beforebegin", markedAnswer(value, target));
+    if (!ok) inp.hidden = true;
+    if (ok) inp.classList.add("is-ok");
+  }
   const fb = $app.querySelector("#fb");
   const typed = !btn;
   let extra = "";
@@ -567,8 +587,8 @@ function answer(it, value, btn) {
   if (it.type === "rule") { const r = RULES.find((x) => x.id === it.entry.rule); extra = `<p><strong>${esc(r.title)}:</strong> ${esc(r.rule)}</p>`; }
   if (it.type.startsWith("usuk")) { const r = USUK_RULES.find((x) => x.id === it.entry.rule); extra = `<p><strong>${esc(r.title)}:</strong> ${esc(r.tip)}</p><p class="muted small" style="margin-top:6px">US ${esc(it.entry.us)} · UK ${esc(it.entry.uk)}</p>`; }
   fb.innerHTML = `<div class="feedback ${ok ? "ok" : "bad"}" role="status">
-    <h3>${ok ? pickPraise() : "Not quite"}</h3>
-    ${typed ? (ok ? wordTiles(target, "ok", "small") : `<p class="small muted" style="margin-bottom:8px">Your answer, corrected letter by letter:</p>${tilesHTML(diffTiles(value, target), "small")}<p style="margin-top:10px">Correct: <strong class="word">${esc(target)}</strong></p>`) : (ok ? "" : `<p>Correct: <strong class="word">${esc(target)}</strong></p>`)}
+    <h3 style="${extra || !ok && !typed ? "" : "margin-bottom:0"}">${ok ? pickPraise() : "Not quite"}</h3>
+    ${typed ? "" : (ok ? "" : `<p>Correct: <strong class="word">${esc(target)}</strong></p>`)}
     ${extra ? `<div style="margin-top:10px">${extra}</div>` : ""}
   </div>
   <div class="ex-actions"><button class="btn" data-act="next">${run.i + 1 >= run.items.length && run.kind !== "placement" ? "See results" : "Continue"}</button></div>`;
@@ -636,7 +656,7 @@ function renderPlanSetup() {
   const info = LEVEL_INFO[placed];
   const targets = LEVELS.slice(Math.max(0, LEVELS.indexOf(workingLevel())));
   const plan = buildPlan();
-  page(`<div class="stack-lg" style="max-width:600px;margin:0 auto">
+  page(`${view.fromPlacement ? brand("brand-bare") : ""}<div class="stack-lg" style="max-width:600px;margin:0 auto">
     ${view.fromPlacement ? `<div class="stack">
       <p class="muted">Placement result</p>
       <div style="display:flex;align-items:center;gap:16px"><div class="big-num">${esc(placed)}</div>
@@ -874,25 +894,50 @@ function renderProgress() {
       <p class="muted small" style="margin-top:12px">Your level here measures spelling accuracy, aligned to CEFR word bands. It is a practice guide, not an official IELTS or TOEFL score.</p></section>
     <section><div class="section-title"><h2>Plan</h2><button class="btn ghost small" data-go="plan">Edit plan</button></div>
       <div class="card"><p>Goal ${tgt} · ${S.minutes} min a day${startDay ? ` · started ${fmtDate(new Date(startDay))}` : ""}</p></div></section>
-    <section><div class="section-title"><h2>Account</h2></div>
-      <ul class="list">
-        <li><div class="row"><div class="grow"><div class="title">Name</div><div class="sub">${esc(S.name)}</div></div><button class="btn ghost small" data-act="rename">Change</button></div></li>
-        <li><div class="row"><div class="grow"><div class="title">Sync code</div><div class="sub">${AUTH ? `Use <strong class="word">${esc(AUTH.syncCode)}</strong> to open your progress on another device. Keep it private.` : "Not synced yet. Connect to the internet to back up your progress."}</div></div>${AUTH ? `<button class="btn ghost small" data-act="copy">Copy</button>` : `<button class="btn ghost small" data-act="sync">Sync now</button>`}</div></li>
-        <li><div class="row"><div class="grow"><div class="title">Dictation voice</div><div class="sub">Accent used for spelling words</div></div>
-          <div class="seg"><button data-voice="en-US" aria-pressed="${S.voice !== "en-GB"}">US</button><button data-voice="en-GB" aria-pressed="${S.voice === "en-GB"}">UK</button></div></div></li>
-        ${window.matchMedia("(display-mode: standalone)").matches ? "" : `<li><div class="row"><div class="grow"><div class="title">Install Parla</div><div class="sub">${/iPhone|iPad/.test(navigator.userAgent) ? "In Safari, tap Share, then Add to Home Screen." : "Add Parla to your home screen. It works offline too."}</div></div>${/iPhone|iPad/.test(navigator.userAgent) ? "" : `<button class="btn ghost small" data-act="install">Install</button>`}</div></li>`}
-        <li><div class="row"><div class="grow"><div class="title">Retake placement test</div><div class="sub">Your word history stays</div></div><button class="btn ghost small" data-act="retake">Retake</button></div></li>
-        <li><div class="row"><div class="grow"><div class="title">Use a different learner</div><div class="sub">Sign out on this device. Restore anytime with the sync code.</div></div><button class="btn ghost small" data-act="signout">Sign out</button></div></li>
-      </ul><p class="muted small" style="margin-top:12px">${APP_NAME} v${VERSION}</p></section>
+    <button class="btn ghost block" data-go="account">Account and settings</button>
+  </div>`);
+  $app.querySelectorAll("[data-wk]").forEach((b) => b.onclick = () => { S.weeklyTarget = +b.dataset.wk; save(); render(); });
+  wireCommon();
+}
+
+function renderAccount() {
+  const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  const ios = /iPhone|iPad/.test(navigator.userAgent);
+  page(`<div class="stack-lg" style="max-width:600px;margin:0 auto">
+    <div class="stack"><h1>Account</h1></div>
+    <section class="stack"><h3>Your name</h3>
+      <form class="name-form" id="name-form"><label class="sr-only" for="acc-name">Your name</label>
+        <input class="input" id="acc-name" maxlength="40" autocomplete="given-name" value="${esc(S.name)}" required>
+        <button class="btn small" type="submit">Save</button></form></section>
+    <section class="card code-card">
+      <h3>Use ${APP_NAME} on another device</h3>
+      ${AUTH ? `<div class="code-big" aria-label="Sync code ${esc(AUTH.syncCode.split("").join(" "))}">${esc(AUTH.syncCode)}</div>
+        <p class="muted small">On the new device, open ${APP_NAME} and tap <strong>Sign in with a code</strong>. Keep this code private.</p>
+        <div class="grid-2" style="margin-top:14px"><button class="btn ghost" data-act="copy">Copy code</button><button class="btn ghost" data-act="newcode">New code</button></div>`
+      : `<p class="muted" style="margin:8px 0 14px">Not backed up yet. Connect to the internet to get your code.</p><button class="btn" data-act="sync">Back up now</button>`}
+    </section>
+    <ul class="list">
+      <li><div class="row"><div class="grow"><div class="title">Dictation voice</div><div class="sub">Accent used for spelling words</div></div>
+        <div class="seg"><button data-voice="en-US" aria-pressed="${S.voice !== "en-GB"}">US</button><button data-voice="en-GB" aria-pressed="${S.voice === "en-GB"}">UK</button></div></div></li>
+      ${standalone ? "" : `<li><div class="row"><div class="grow"><div class="title">Install ${APP_NAME}</div><div class="sub">${ios ? "In Safari, tap Share, then Add to Home Screen." : "Add it to your home screen. It works offline too."}</div></div>${ios ? "" : `<button class="btn ghost small" data-act="install">Install</button>`}</div></li>`}
+      <li><div class="row"><div class="grow"><div class="title">Retake placement test</div><div class="sub">Your word history stays</div></div><button class="btn ghost small" data-act="retake">Retake</button></div></li>
+      <li><div class="row"><div class="grow"><div class="title">Sign out</div><div class="sub">Sign in again anytime with your code</div></div><button class="btn ghost small" data-act="signout">Sign out</button></div></li>
+    </ul>
+    <p class="muted small">${APP_NAME} v${VERSION}</p>
   </div>`);
   const on = (a, f) => $app.querySelector(`[data-act="${a}"]`)?.addEventListener("click", f);
-  on("rename", () => { const n = prompt("Your name", S.name); if (n && n.trim()) { S.name = n.trim().slice(0, 40); save(); render(); } });
-  on("copy", () => navigator.clipboard?.writeText(AUTH.syncCode).then(() => toast("Sync code copied")));
+  $app.querySelector("#name-form").addEventListener("submit", (e) => { e.preventDefault(); const n = $app.querySelector("#acc-name").value.trim().slice(0, 40); if (n) { S.name = n; save(); toast("Name saved"); render(); } });
+  on("copy", () => navigator.clipboard?.writeText(AUTH.syncCode).then(() => toast("Code copied")));
+  on("newcode", async () => {
+    if (!confirm("Make a new code? Your old code stops working for new sign-ins.")) return;
+    try { const r = await api("/api/sync-code", { method: "POST" }); if (!r.ok) return toast(r.data.error || "Couldn't make a new code. Try again.");
+      AUTH.syncCode = r.data.syncCode; store.set(AUTH_KEY, AUTH); toast("New code ready"); render();
+    } catch { toast("You're offline. Connect to make a new code."); }
+  });
   on("sync", async () => { await ensureAccount(); render(); });
   on("install", async () => { if (installEvent) { installEvent.prompt(); installEvent = null; } else toast("Use your browser menu: Install app or Add to Home Screen."); });
   on("retake", () => { if (confirm("Retake the placement test? Your level will be set again.")) { S.placement = null; S.passed = {}; save(); go("placement-intro"); } });
-  on("signout", () => { if (confirm(AUTH ? `Sign out? Write down your sync code first: ${AUTH.syncCode}` : "Sign out? This progress is not synced and will be lost.")) { pushCloud(); store.del(STORE_KEY); store.del(AUTH_KEY); S = null; AUTH = null; render(); } });
-  $app.querySelectorAll("[data-wk]").forEach((b) => b.onclick = () => { S.weeklyTarget = +b.dataset.wk; save(); render(); });
+  on("signout", () => { if (confirm(AUTH ? `Sign out? Write down your code first: ${AUTH.syncCode}` : "Sign out? This progress is not backed up and will be lost.")) { pushCloud(); store.del(STORE_KEY); store.del(AUTH_KEY); S = null; AUTH = null; render(); } });
   $app.querySelectorAll("[data-voice]").forEach((b) => b.onclick = () => { S.voice = b.dataset.voice; save(); render(); say("This is your dictation voice.", { lang: S.voice }); });
   wireCommon();
 }

@@ -67,6 +67,20 @@ async function route(request, env, url) {
     });
   }
 
+  // v0.2.1: make a new sync code (the old one stops working for new sign-ins).
+  if (pathname === "/api/sync-code" && method === "POST") {
+    const user = await authenticate(request, env);
+    if (!user) return json({ error: "This device is signed out. Sign in with your code first." }, 401);
+    let syncCode;
+    for (let i = 0; i < 5; i++) {
+      syncCode = makeCode();
+      const taken = await env.DB.prepare("SELECT 1 FROM users WHERE sync_code = ?").bind(syncCode).first();
+      if (!taken) break;
+    }
+    await env.DB.prepare("UPDATE users SET sync_code = ?, updated_at = ? WHERE id = ?").bind(syncCode, Date.now(), user.id).run();
+    return json({ syncCode });
+  }
+
   if (pathname === "/api/progress") {
     const user = await authenticate(request, env);
     if (!user) return json({ error: "This device is signed out. Restore with your sync code." }, 401);

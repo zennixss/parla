@@ -1,5 +1,5 @@
 // Parla service worker: keeps the app working offline. API calls always go to the network.
-const CACHE = "parla-0.2.0";
+const CACHE = "parla-0.2.1";
 const SHELL = [
   "/", "/index.html", "/css/app.css", "/manifest.webmanifest", "/icon.svg", "/icon-192.png", "/icon-512.png", "/apple-touch-icon.png",
   "/js/app.js", "/js/content.js", "/js/icons.js", "/js/rules.js",
