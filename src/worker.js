@@ -56,7 +56,7 @@ async function route(request, env, url) {
     const formatted = code.slice(0, 4) + "-" + code.slice(4);
     const user = await env.DB.prepare("SELECT id, name, sync_code FROM users WHERE sync_code = ?").bind(formatted).first();
     if (!user) return json({ error: "No learner has that sync code. Check it and try again." }, 404);
-    // Issue a fresh secret for this device; older devices keep working until they restore again.
+    // Issue a fresh secret for this device. Known issue: this replaces the stored secret, so other signed-in devices are signed out.
     const secret = randomHex(32);
     await env.DB.prepare("UPDATE users SET secret_hash = ?, updated_at = ? WHERE id = ?")
       .bind(await sha256(secret), Date.now(), user.id).run();
@@ -108,7 +108,7 @@ async function route(request, env, url) {
       ).bind(user.id, state, updatedAt).run();
       if (body.name) {
         const name = cleanName(body.name);
-        if (name) await env.DB.prepare("UPDATE users SET name = ?, updated_at = ? WHERE id = ?").bind(name, Date.now(), user.id).run();
+        if (name && name !== user.name) await env.DB.prepare("UPDATE users SET name = ?, updated_at = ? WHERE id = ?").bind(name, Date.now(), user.id).run();
       }
       return json({ ok: true, updatedAt });
     }
@@ -154,6 +154,6 @@ async function readJson(request) {
 function json(data, status = 200) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" },
   });
 }

@@ -4,7 +4,7 @@ import { icon, flag, landmark } from "./icons.js";
 import { RULES } from "./rules.js";
 
 export const APP_NAME = "Parla";
-const VERSION = "0.2.1";
+const VERSION = "0.2.2";
 const STORE_KEY = "lm.state.v1";
 const AUTH_KEY = "lm.auth.v1";
 const BOX_DAYS = [0, 1, 2, 4, 7, 15, 30]; // Leitner review intervals
@@ -19,8 +19,11 @@ let run = null;         // active exercise session
 
 // ---------------- utilities ----------------
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const today = () => new Date().toLocaleDateString("en-CA");
-const dayDiff = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
+const pad2 = (n) => String(n).padStart(2, "0");
+const ymd = (d = new Date()) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; // local calendar day
+const parseDay = (s) => { const [y, m, d] = String(s).split("-").map(Number); return new Date(y, m - 1, d); }; // local midnight
+const today = () => ymd();
+const dayDiff = (a, b) => Math.round((parseDay(b) - parseDay(a)) / 86400000);
 const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d; };
 const fmtDate = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -69,7 +72,7 @@ function placedLevel() {
 // ---------------- persistence & sync ----------------
 let pushTimer = null;
 function save() {
-  S.updatedAt = Date.now();
+  S.updatedAt = Math.max(Date.now(), (S.updatedAt || 0) + 1); // always moves forward, even if the clock is behind
   store.set(STORE_KEY, S);
   clearTimeout(pushTimer);
   pushTimer = setTimeout(pushCloud, 1500);
@@ -82,25 +85,73 @@ async function api(path, opts = {}) {
   return { ok: res.ok, status: res.status, data };
 }
 async function pushCloud() {
-  if (!AUTH || !navigator.onLine) return;
+  if (!AUTH || !navigator.onLine || !S) return false;
   try {
     const r = await api("/api/progress", { method: "PUT", body: JSON.stringify({ state: S, updatedAt: S.updatedAt, name: S.name }) });
-    if (r.status === 409) await pullCloud(true);
-  } catch { /* offline: next save retries */ }
+    if (r.status === 409) { await pullCloud(true); return false; }
+    return r.ok;
+  } catch { return false; /* offline: next save retries */ }
+}
+// Combine two copies of progress so nothing learned on either device is lost.
+// Answers and XP keep the larger value; badges and passed levels are kept if either copy has them;
+// settings (name, goal, minutes, voice) come from the copy changed last.
+function mergeState(local, remote) {
+  if (!local) return remote;
+  if (!remote) return local;
+  const newer = (remote.updatedAt || 0) > (local.updatedAt || 0) ? remote : local;
+  const older = newer === remote ? local : remote;
+  const m = { ...older, ...newer };
+  const max = (k) => Math.max(local[k] || 0, remote[k] || 0);
+  m.words = { ...(older.words || {}) };
+  for (const [k, st] of Object.entries(newer.words || {})) {
+    const o = m.words[k];
+    if (!o) { m.words[k] = st; continue; }
+    const base = (st.l || 0) >= (o.l || 0) ? st : o; // latest attempt sets the review box and date
+    m.words[k] = { ...base, s: Math.max(st.s || 0, o.s || 0), c: Math.max(st.c || 0, o.c || 0), w: Math.max(st.w || 0, o.w || 0) };
+  }
+  m.history = { ...(older.history || {}) };
+  for (const [d, h] of Object.entries(newer.history || {})) {
+    const o = m.history[d] || {};
+    m.history[d] = { xp: Math.max(h.xp || 0, o.xp || 0), c: Math.max(h.c || 0, o.c || 0), t: Math.max(h.t || 0, o.t || 0) };
+  }
+  for (const k of ["passed", "cpPassed", "flags"]) m[k] = { ...(older[k] || {}), ...(newer[k] || {}) };
+  for (const k of ["passed", "cpPassed"]) for (const [l, v] of Object.entries(older[k] || {})) if (v) m[k][l] = true;
+  m.badges = { ...(newer.badges || {}) };
+  for (const [b, d] of Object.entries(older.badges || {})) if (!m.badges[b] || d < m.badges[b]) m.badges[b] = d;
+  for (const k of ["xp", "sessions", "checkpoints", "weeksWon"]) m[k] = max(k);
+  m.placement = newer.placement || older.placement;
+  const ls = local.streak || {}, rs = remote.streak || {};
+  const st = (rs.last || "") > (ls.last || "") ? rs : ls;
+  m.streak = { ...st, best: Math.max(ls.best || 0, rs.best || 0) };
+  if (local.daily?.date === remote.daily?.date) m.daily = { date: local.daily.date, xp: Math.max(local.daily.xp || 0, remote.daily.xp || 0) };
+  m.updatedAt = max("updatedAt");
+  return m;
 }
 async function pullCloud(force = false) {
   if (!AUTH) return;
   try {
     const r = await api("/api/progress");
-    if (r.ok && r.data.state && (force || r.data.updatedAt > (S?.updatedAt || 0))) {
-      S = r.data.state; store.set(STORE_KEY, S); render();
+    if (r.ok && r.data.state && (force || r.data.updatedAt !== (S?.updatedAt || 0))) {
+      const remote = { ...r.data.state, updatedAt: Math.max(r.data.state.updatedAt || 0, r.data.updatedAt || 0) };
+      const merged = mergeState(S, remote);
+      const changed = JSON.stringify(merged) !== JSON.stringify(remote);
+      S = merged;
+      if (changed) { S.updatedAt = Math.max(S.updatedAt || 0, r.data.updatedAt || 0); save(); } // send the combined copy back
+      else store.set(STORE_KEY, S);
+      if (!run) render();
     } else if (r.status === 401) {
       toast("This device was signed out. Sign in again with your sync code.");
     }
   } catch { }
 }
+let creating = null;
 async function ensureAccount() {
   if (AUTH || !navigator.onLine) return;
+  if (creating) return creating; // one sign-up at a time, so no duplicate accounts
+  creating = createAccount().finally(() => { creating = null; });
+  return creating;
+}
+async function createAccount() {
   try {
     const r = await api("/api/users", { method: "POST", body: JSON.stringify({ name: S.name }) });
     if (r.ok) { AUTH = { id: r.data.id, secret: r.data.secret, syncCode: r.data.syncCode }; store.set(AUTH_KEY, AUTH); pushCloud(); }
@@ -173,7 +224,7 @@ function distractors(entry) {
     () => w.replace(/ie/, "ei"), () => w.replace(/ei/, "ie"),
     () => w.replace(/ance/, "ence"), () => w.replace(/ence/, "ance"),
     () => w.replace(/able$/, "ible"), () => w.replace(/ible$/, "able"),
-    () => { const i = 1 + Math.floor(Math.random() * (w.length - 2)); return w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2); },
+    () => { if (w.length < 4) return null; const i = 1 + Math.floor(Math.random() * (w.length - 2)); return w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2); },
   ];
   for (const f of shuffle(muts)) { if (set.size >= 3) break; const v = f(); if (v && norm(v) !== norm(w) && !CATALOG["w:" + v]) set.add(v); }
   return [...set].slice(0, 2);
@@ -232,7 +283,7 @@ function record(key, correct) {
   const st = { ...stat(key) };
   st.s++; correct ? st.c++ : st.w++;
   st.b = correct ? Math.min(6, st.b + 1) : 1;
-  st.d = addDays(BOX_DAYS[st.b]).toLocaleDateString("en-CA");
+  st.d = ymd(addDays(BOX_DAYS[st.b]));
   st.l = Date.now();
   S.words[key] = st;
 }
@@ -262,8 +313,8 @@ function streakNow() {
 }
 
 // ----- weeks, freezes, badges -----
-function weekStart(date = new Date()) { const d = new Date(date); const wd = (d.getDay() + 6) % 7; d.setDate(d.getDate() - wd); return d.toLocaleDateString("en-CA"); }
-function weekDays() { const start = new Date(weekStart()); return [...Array(7)].map((_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d.toLocaleDateString("en-CA"); }); }
+function weekStart(date = new Date()) { const d = new Date(date); const wd = (d.getDay() + 6) % 7; d.setDate(d.getDate() - wd); return ymd(d); }
+function weekDays() { const start = parseDay(weekStart()); return [...Array(7)].map((_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return ymd(d); }); }
 const goalMet = (d) => (S.history[d]?.xp || 0) >= dailyGoal();
 const weekProgress = () => weekDays().filter(goalMet).length;
 const weeklyTarget = () => S.weeklyTarget || 5;
@@ -862,7 +913,7 @@ function renderProgress() {
   const mastered = all.filter(([k]) => isMastered(k)).length;
   const tot = all.reduce((a, [, s]) => [a[0] + s.c, a[1] + s.s], [0, 0]);
   const acc = tot[1] ? Math.round((tot[0] / tot[1]) * 100) : 0;
-  const days = [...Array(14)].map((_, i) => { const d = addDays(i - 13).toLocaleDateString("en-CA"); return { d, xp: S.history[d]?.xp || 0 }; });
+  const days = [...Array(14)].map((_, i) => { const d = ymd(addDays(i - 13)); return { d, xp: S.history[d]?.xp || 0 }; });
   const max = Math.max(dailyGoal(), ...days.map((x) => x.xp));
   const plan = buildPlan();
   const tgt = S.target || "C1";
@@ -879,7 +930,7 @@ function renderProgress() {
       <svg class="chart" viewBox="0 0 420 140" role="img" aria-label="XP per day for the last 14 days">
         <line x1="0" x2="420" y1="${120 - (dailyGoal() / max) * 100}" y2="${120 - (dailyGoal() / max) * 100}" stroke="var(--gold)" stroke-dasharray="4 4"/>
         ${days.map((x, i) => { const h = Math.max(3, (x.xp / max) * 100); return `<rect class="${x.xp ? "b" : "z"}" x="${i * 30 + 4}" y="${120 - h}" width="22" height="${h}" rx="5"><title>${x.d}: ${x.xp} XP</title></rect>`; }).join("")}
-        <text x="0" y="138">${fmtDate(new Date(days[0].d))}</text><text x="420" y="138" text-anchor="end">Today</text>
+        <text x="0" y="138">${fmtDate(parseDay(days[0].d))}</text><text x="420" y="138" text-anchor="end">Today</text>
       </svg><p class="muted small">Dashed line: your daily goal (${dailyGoal()} XP)</p></section>
     <section><div class="section-title"><h2>This week</h2><p>${weekProgress()} of ${weeklyTarget()} goal days</p></div>
       <div class="card">${weekDots()}<div class="seg" style="margin-top:14px" role="group" aria-label="Weekly goal">${[3, 4, 5, 6, 7].map((n) => `<button data-wk="${n}" aria-pressed="${weeklyTarget() === n}">${n} days</button>`).join("")}</div>
@@ -893,7 +944,7 @@ function renderProgress() {
       ${LEVELS.map((l) => `<tr class="${l === placed ? "you" : ""}"><td>${l}</td><td>${LEVEL_INFO[l].name}</td><td>${LEVEL_INFO[l].ielts}</td><td>${LEVEL_INFO[l].toefl}</td></tr>`).join("")}</tbody></table>
       <p class="muted small" style="margin-top:12px">Your level here measures spelling accuracy, aligned to CEFR word bands. It is a practice guide, not an official IELTS or TOEFL score.</p></section>
     <section><div class="section-title"><h2>Plan</h2><button class="btn ghost small" data-go="plan">Edit plan</button></div>
-      <div class="card"><p>Goal ${tgt} · ${S.minutes} min a day${startDay ? ` · started ${fmtDate(new Date(startDay))}` : ""}</p></div></section>
+      <div class="card"><p>Goal ${tgt} · ${S.minutes} min a day${startDay ? ` · started ${fmtDate(parseDay(startDay))}` : ""}</p></div></section>
     <button class="btn ghost block" data-go="account">Account and settings</button>
   </div>`);
   $app.querySelectorAll("[data-wk]").forEach((b) => b.onclick = () => { S.weeklyTarget = +b.dataset.wk; save(); render(); });
@@ -927,7 +978,7 @@ function renderAccount() {
   </div>`);
   const on = (a, f) => $app.querySelector(`[data-act="${a}"]`)?.addEventListener("click", f);
   $app.querySelector("#name-form").addEventListener("submit", (e) => { e.preventDefault(); const n = $app.querySelector("#acc-name").value.trim().slice(0, 40); if (n) { S.name = n; save(); toast("Name saved"); render(); } });
-  on("copy", () => navigator.clipboard?.writeText(AUTH.syncCode).then(() => toast("Code copied")));
+  on("copy", () => { if (!navigator.clipboard) return toast(`Your code: ${AUTH.syncCode}`); navigator.clipboard.writeText(AUTH.syncCode).then(() => toast("Code copied"), () => toast(`Your code: ${AUTH.syncCode}`)); });
   on("newcode", async () => {
     if (!confirm("Make a new code? Your old code stops working for new sign-ins.")) return;
     try { const r = await api("/api/sync-code", { method: "POST" }); if (!r.ok) return toast(r.data.error || "Couldn't make a new code. Try again.");
@@ -937,7 +988,14 @@ function renderAccount() {
   on("sync", async () => { await ensureAccount(); render(); });
   on("install", async () => { if (installEvent) { installEvent.prompt(); installEvent = null; } else toast("Use your browser menu: Install app or Add to Home Screen."); });
   on("retake", () => { if (confirm("Retake the placement test? Your level will be set again.")) { S.placement = null; S.passed = {}; save(); go("placement-intro"); } });
-  on("signout", () => { if (confirm(AUTH ? `Sign out? Write down your code first: ${AUTH.syncCode}` : "Sign out? This progress is not backed up and will be lost.")) { pushCloud(); store.del(STORE_KEY); store.del(AUTH_KEY); S = null; AUTH = null; render(); } });
+  on("signout", async () => {
+    if (!confirm(AUTH ? `Sign out? Write down your code first: ${AUTH.syncCode}` : "Sign out? This progress is not backed up and will be lost.")) return;
+    clearTimeout(pushTimer);
+    if (AUTH && !(await pushCloud()) && !(await pushCloud())) {
+      return toast("Couldn't back up your latest progress. Connect to the internet, then sign out.");
+    }
+    store.del(STORE_KEY); store.del(AUTH_KEY); S = null; AUTH = null; render();
+  });
   $app.querySelectorAll("[data-voice]").forEach((b) => b.onclick = () => { S.voice = b.dataset.voice; save(); render(); say("This is your dictation voice.", { lang: S.voice }); });
   wireCommon();
 }
@@ -960,7 +1018,11 @@ if (S && S.daily?.date !== today()) S.daily = { date: today(), xp: 0 };
 if (S) { refreshWeek(); if (checkBadges().length) store.set(STORE_KEY, S); }
 render();
 if (S) { pullCloud(); if (!AUTH) ensureAccount(); }
-window.addEventListener("online", () => { if (S) { ensureAccount(); pushCloud(); toast("Back online. Progress synced."); } });
+window.addEventListener("online", async () => {
+  if (!S) return;
+  await ensureAccount();
+  toast((await pushCloud()) ? "Back online. Progress synced." : "Back online.");
+});
 window.addEventListener("offline", () => toast("You're offline. Keep practicing; progress syncs when you reconnect."));
 if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "localhost") {
   navigator.serviceWorker?.register("/sw.js").catch(() => {});

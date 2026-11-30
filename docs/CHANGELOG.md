@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2 (2026-11-30)
+- Progress from two devices is now combined instead of one copy replacing the other, so practice done offline or on another device is never lost.
+- Sign out only clears the device after your latest progress is backed up; offline, it asks you to reconnect first.
+- Week dots, chart dates and "started" date no longer show the wrong day in time zones behind UTC (for example the US).
+- Fixed a fake answer choice like "gundefinedo" that could appear for very short words.
+- No more duplicate accounts if sign-up runs twice at once; "Back online" only says "synced" after it really synced.
+- A background sync no longer redraws the screen in the middle of an exercise.
+- Added security headers (content security policy, no framing, nosniff); the server skips a database write when your name did not change.
+- Screen readers no longer reread the whole page after every tap.
+
 ## 0.2.1 (2026-11-30)
 - Fixed giant icons and mixed text sizes on phones; one type scale and tighter spacing so screens fit like an app. The welcome screen now spells "Parla".
 - New Account page (tap your initial at the top): change your name, see your code for a new device, copy it or make a new one.
