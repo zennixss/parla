@@ -4,8 +4,9 @@
 
 | Version | Goal | Main contents |
 |---|---|---|
-| 0.1 | Spelling core (this build) | Name, placement test, CEFR level, plan and timeline, Spelling path A1–C2 with checkpoints, Classic mix-ups, US/UK chapter, 8 exercise types, flashcards, spaced repetition, XP/streaks, Words and Progress screens, cloud save + sync code |
-| 0.2 | Deeper spelling | 1,500+ words (CEFR-tagged), definitions and example sentences, spelling-rule lessons (ie/ei, doubling, -able/-ible), badges and weekly goals, installable app with offline mode, email or Google sign-in |
+| 0.1 | Spelling core | Name, placement test, CEFR level, plan and timeline, Spelling path A1–C2 with checkpoints, Classic mix-ups, US/UK chapter, 8 exercise types, flashcards, spaced repetition, XP/streaks, Words and Progress screens, cloud save + sync code |
+| 0.2 | Deeper spelling (this build) | 1,520 CEFR-tagged words with meanings and examples, spelling-rule lessons, badges, weekly goals and streak freeze, installable app with offline mode |
+| 0.2.x | Stable beta | Fixes from real use; then email or Google sign-in and a rate limit on sync-code restore |
 | 0.3 | Verb tenses | All tenses with spelling of -ed/-ing/-s forms, irregular verbs, tense checkpoints |
 | 0.4 | Everyday speech | Informal American and British English: vocabulary pairs (apartment/flat), phrasal verbs, short dialogues |
 | 0.5 | Idioms | Idioms in context from licensed or original movie-style scenes (no copyrighted scripts) |

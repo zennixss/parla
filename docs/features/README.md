@@ -23,15 +23,21 @@ Status: Idea → Planned → In progress → Done. Priority: Must, Should, Could
 | F-015 | Cloud save in Cloudflare D1, sync code for other devices | Must | Done |
 | F-016 | Light and dark mode, keyboard shortcuts (1–4, Enter) | Should | Done |
 
-## 0.2 and later (ideas, not yet planned in detail)
+## 0.2 Deeper spelling
 
 | # | Feature | Priority | Status |
 |---|---|---|---|
-| F-020 | Expand word bank to 1,500+ CEFR-tagged words with definitions and example sentences | Must | Idea |
-| F-021 | Email or Google sign-in (replaces sync code as main sign-in) | Must | Idea |
-| F-022 | Spelling-rule mini lessons (ie/ei, doubling, silent letters, -able/-ible) | Should | Idea |
-| F-023 | Badges, weekly goals, streak freeze | Should | Idea |
-| F-024 | Installable app with offline mode (service worker) | Should | Idea |
+| F-020 | Word bank: 1,520 CEFR-tagged words, each with a meaning, example sentence and common misspellings | Must | Done |
+| F-022 | Spelling rules chapter: 9 lessons (ie/ei, doubling, silent e, y to i, plurals, -able/-ible, silent letters, -ful/-ly, -cede/-ceed/-sede), 106 practice items | Should | Done |
+| F-023 | Badges (16), weekly goal (3 to 7 days), one streak freeze per week | Should | Done |
+| F-024 | Installable app (PNG icons, manifest) with offline mode (service worker) | Should | Done |
+
+## Later (ideas, not yet planned in detail)
+
+| # | Feature | Priority | Status |
+|---|---|---|---|
+| F-021 | Email or Google sign-in (replaces sync code as main sign-in) | Must | Planned (after stable beta) |
+| F-030 | Rate limit on sync-code restore | Must | Planned (after stable beta) |
 | F-025 | Verb tenses chapter | Must | Idea (0.3) |
 | F-026 | Everyday speech US/UK chapter | Must | Idea (0.4) |
 | F-027 | Idioms in context chapter | Must | Idea (0.5) |
