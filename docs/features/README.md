@@ -32,6 +32,16 @@ Status: Idea → Planned → In progress → Done. Priority: Must, Should, Could
 | F-023 | Badges (16), weekly goal (3 to 7 days), one streak freeze per week | Should | Done |
 | F-024 | Installable app (PNG icons, manifest) with offline mode (service worker) | Should | Done |
 
+## 0.2.1 Mobile polish and account (stable beta)
+
+| # | Feature | Priority | Status |
+|---|---|---|---|
+| F-031 | Fix mobile sizes after sign-in (mixed big and small text) and show "Parla" on the welcome screen instead of "Spell it" | Must | Planned |
+| F-032 | App-like fit on iPhone: each screen fits one page without scrolling where possible (safe areas, compact spacing) | Must | Planned |
+| F-033 | Account page: show and edit name, show sync code, generate a code to sign in on a new device | Must | Planned |
+| F-034 | Inline mistake highlighting: mark wrong, missing and extra letters inside the word you typed, readable at a glance | Must | Planned |
+| F-035 | Retro redesign: new style and feel (needs a decision record, replaces Apple-inspired look) | Should | Idea (style to choose) |
+
 ## Later (ideas, not yet planned in detail)
 
 | # | Feature | Priority | Status |

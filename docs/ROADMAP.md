@@ -6,6 +6,7 @@
 |---|---|---|
 | 0.1 | Spelling core | Name, placement test, CEFR level, plan and timeline, Spelling path A1–C2 with checkpoints, Classic mix-ups, US/UK chapter, 8 exercise types, flashcards, spaced repetition, XP/streaks, Words and Progress screens, cloud save + sync code |
 | 0.2 | Deeper spelling (this build) | 1,520 CEFR-tagged words with meanings and examples, spelling-rule lessons, badges, weekly goals and streak freeze, installable app with offline mode |
+| 0.2.1 | Mobile polish | Mobile size fixes, one-screen iPhone layout, Account page with new-device code, inline mistake highlighting, retro redesign (if chosen) |
 | 0.2.x | Stable beta | Fixes from real use; then email or Google sign-in and a rate limit on sync-code restore |
 | 0.3 | Verb tenses | All tenses with spelling of -ed/-ing/-s forms, irregular verbs, tense checkpoints |
 | 0.4 | Everyday speech | Informal American and British English: vocabulary pairs (apartment/flat), phrasal verbs, short dialogues |
