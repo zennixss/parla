@@ -1,0 +1,39 @@
+# Feature list
+
+Status: Idea → Planned → In progress → Done. Priority: Must, Should, Could.
+
+## 0.1 Spelling core
+
+| # | Feature | Priority | Status |
+|---|---|---|---|
+| F-001 | Welcome: ask the learner's name; restore with sync code | Must | Done |
+| F-002 | Adaptive placement test (dictation + pick the spelling), result A1–C2 | Must | Done |
+| F-003 | Goal level and daily minutes; timeline per level with dates | Must | Done |
+| F-004 | Journey home with daily mission and progress ring | Must | Done |
+| F-005 | Spelling path A1–C2 with practice and checkpoints (80% to pass) | Must | Done |
+| F-006 | Classic mix-ups chapter (their/there/they're and 27 more) | Must | Done |
+| F-007 | US and UK spelling chapter: 9 rule groups, 44 pairs, flags and landmarks, US/UK voices | Must | Done |
+| F-008 | Exercise types: listen and type, look-cover-write, pick the spelling, fill the gaps, choose the word, US or UK, switch spelling | Must | Done |
+| F-009 | Flashcards (self-graded) for weak words and US/UK pairs | Must | Done |
+| F-010 | Letter-by-letter correction tiles | Must | Done |
+| F-011 | Spaced repetition (Leitner boxes, 0–30 day intervals) | Must | Done |
+| F-012 | XP, daily goal, streaks | Must | Done |
+| F-013 | Words screen: weakest and mastered words, drill weak words | Must | Done |
+| F-014 | Progress dashboard: metrics, 14-day chart, level mastery, CEFR/IELTS/TOEFL table, plan | Must | Done |
+| F-015 | Cloud save in Cloudflare D1, sync code for other devices | Must | Done |
+| F-016 | Light and dark mode, keyboard shortcuts (1–4, Enter) | Should | Done |
+
+## 0.2 and later (ideas, not yet planned in detail)
+
+| # | Feature | Priority | Status |
+|---|---|---|---|
+| F-020 | Expand word bank to 1,500+ CEFR-tagged words with definitions and example sentences | Must | Idea |
+| F-021 | Email or Google sign-in (replaces sync code as main sign-in) | Must | Idea |
+| F-022 | Spelling-rule mini lessons (ie/ei, doubling, silent letters, -able/-ible) | Should | Idea |
+| F-023 | Badges, weekly goals, streak freeze | Should | Idea |
+| F-024 | Installable app with offline mode (service worker) | Should | Idea |
+| F-025 | Verb tenses chapter | Must | Idea (0.3) |
+| F-026 | Everyday speech US/UK chapter | Must | Idea (0.4) |
+| F-027 | Idioms in context chapter | Must | Idea (0.5) |
+| F-028 | Accent coach (General American and RP, intonation) | Must | Idea (0.6) |
+| F-029 | Translated interface, payments, privacy policy | Must | Idea (0.8) |

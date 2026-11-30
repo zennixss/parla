@@ -1,0 +1,21 @@
+{
+  // Language Master: one Cloudflare Worker serves the web app (public/) and the API (src/worker.js).
+  "name": "langmaster",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "langmaster",
+      "database_id": "45e2fbc2-5038-45c0-80ef-5218be83e54b",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "observability": { "enabled": true }
+}

@@ -1,0 +1,804 @@
+// Language Master v0.1 — single-page app. No build step, no framework.
+import { LEVELS, LEVEL_INFO, WORDS, CONFUSABLES, USUK_RULES, FUTURE_CHAPTERS } from "./content.js";
+import { icon, flag, landmark } from "./icons.js";
+
+export const APP_NAME = "Language Master";
+const VERSION = "0.1.0";
+const STORE_KEY = "lm.state.v1";
+const AUTH_KEY = "lm.auth.v1";
+const BOX_DAYS = [0, 1, 2, 4, 7, 15, 30]; // Leitner review intervals
+const MASTERED_BOX = 4;
+const NEW_PER_DAY = { 5: 4, 10: 8, 15: 12, 20: 16 };
+
+const $app = document.getElementById("app");
+let S = null;           // learner state
+let AUTH = null;        // { id, secret, syncCode }
+let view = { name: "home" };
+let run = null;         // active exercise session
+
+// ---------------- utilities ----------------
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const today = () => new Date().toLocaleDateString("en-CA");
+const dayDiff = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
+const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d; };
+const fmtDate = (d) => d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const shuffle = (a) => { a = [...a]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const pick = (a, n) => shuffle(a).slice(0, n);
+const norm = (s) => String(s).trim().replace(/\s+/g, " ").toLowerCase();
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private mode */ } },
+  del(k) { try { localStorage.removeItem(k); } catch { } },
+};
+
+function freshState(name) {
+  return {
+    v: 1, name, createdAt: Date.now(), updatedAt: Date.now(),
+    placement: null, startLevel: null, target: null, minutes: 10,
+    passed: {}, words: {}, xp: 0,
+    streak: { count: 0, best: 0, last: null }, daily: { date: today(), xp: 0 },
+    history: {}, sessions: 0, voice: "en-US",
+  };
+}
+
+// ---------------- word catalog ----------------
+const CATALOG = {};
+for (const lvl of LEVELS) for (const [w, miss = [], ctx] of WORDS[lvl]) CATALOG["w:" + w] = { key: "w:" + w, kind: "word", word: w, level: lvl, miss, ctx };
+CONFUSABLES.forEach((c, i) => { CATALOG["c:" + i] = { key: "c:" + i, kind: "confuse", word: c.a, level: "mix", ...c }; });
+for (const r of USUK_RULES) for (const [us, uk] of r.pairs) CATALOG["u:" + us] = { key: "u:" + us, kind: "usuk", word: us, us, uk, rule: r.id, level: "usuk" };
+
+const levelKeys = (lvl) => WORDS[lvl].map(([w]) => "w:" + w);
+const stat = (k) => S.words[k] || { s: 0, c: 0, w: 0, b: 0, d: null };
+const isMastered = (k) => stat(k).b >= MASTERED_BOX;
+const isDue = (k) => { const st = S.words[k]; return st && st.d && st.d <= today() && st.b < 6; };
+
+function workingLevel() {
+  for (const l of LEVELS) if (!S.passed[l]) return l;
+  return "C2";
+}
+function placedLevel() {
+  let p = null;
+  for (const l of LEVELS) if (S.passed[l]) p = l;
+  return p;
+}
+
+// ---------------- persistence & sync ----------------
+let pushTimer = null;
+function save() {
+  S.updatedAt = Date.now();
+  store.set(STORE_KEY, S);
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(pushCloud, 1500);
+}
+async function api(path, opts = {}) {
+  const headers = { "content-type": "application/json" };
+  if (AUTH) headers.authorization = `Bearer ${AUTH.id}.${AUTH.secret}`;
+  const res = await fetch(path, { ...opts, headers });
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+async function pushCloud() {
+  if (!AUTH || !navigator.onLine) return;
+  try {
+    const r = await api("/api/progress", { method: "PUT", body: JSON.stringify({ state: S, updatedAt: S.updatedAt, name: S.name }) });
+    if (r.status === 409) await pullCloud(true);
+  } catch { /* offline: next save retries */ }
+}
+async function pullCloud(force = false) {
+  if (!AUTH) return;
+  try {
+    const r = await api("/api/progress");
+    if (r.ok && r.data.state && (force || r.data.updatedAt > (S?.updatedAt || 0))) {
+      S = r.data.state; store.set(STORE_KEY, S); render();
+    } else if (r.status === 401) {
+      toast("This device was signed out. Restore with your sync code in Progress.");
+    }
+  } catch { }
+}
+async function ensureAccount() {
+  if (AUTH || !navigator.onLine) return;
+  try {
+    const r = await api("/api/users", { method: "POST", body: JSON.stringify({ name: S.name }) });
+    if (r.ok) { AUTH = { id: r.data.id, secret: r.data.secret, syncCode: r.data.syncCode }; store.set(AUTH_KEY, AUTH); pushCloud(); }
+  } catch { }
+}
+
+// ---------------- speech ----------------
+let voices = [];
+function loadVoices() { voices = window.speechSynthesis ? speechSynthesis.getVoices() : []; }
+if (window.speechSynthesis) { loadVoices(); speechSynthesis.onvoiceschanged = loadVoices; }
+function voiceFor(lang) {
+  const prefs = lang === "en-GB" ? ["Daniel", "Google UK English", "Serena", "Kate"] : ["Samantha", "Google US English", "Ava", "Allison", "Alex"];
+  const pool = voices.filter((v) => v.lang?.replace("_", "-").startsWith(lang));
+  return prefs.map((p) => pool.find((v) => v.name.includes(p))).find(Boolean) || pool[0] || null;
+}
+function say(text, { lang = S?.voice || "en-US", rate = 0.9 } = {}) {
+  if (!window.speechSynthesis) { toast("Your browser can't read words aloud. Try Safari or Chrome."); return; }
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang; u.rate = rate; const v = voiceFor(lang); if (v) u.voice = v;
+  speechSynthesis.speak(u);
+}
+function sayItem(it, slow = false) {
+  const rate = slow ? 0.55 : 0.9;
+  const lang = it.lang || "en-US";
+  if (it.entry.ctx) say(`${it.entry.word}. As in: ${it.entry.ctx.replace("___", it.entry.word)}`, { lang, rate });
+  else say(it.entry.word, { lang, rate });
+}
+
+// ---------------- letter diff ----------------
+function diffTiles(typed, target) {
+  const a = [...typed.trim()], b = [...target];
+  const A = a.map((c) => c.toLowerCase()), B = b.map((c) => c.toLowerCase());
+  const m = a.length, n = b.length;
+  const D = Array.from({ length: m + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++)
+    D[i][j] = Math.min(D[i - 1][j] + 1, D[i][j - 1] + 1, D[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1));
+  const out = []; let i = m, j = n;
+  while (i > 0 || j > 0) {
+    if (i > 0 && j > 0 && D[i][j] === D[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1)) {
+      out.unshift(A[i - 1] === B[j - 1] ? { c: b[j - 1], t: "ok" } : { c: b[j - 1], t: "bad" }); i--; j--;
+    } else if (j > 0 && D[i][j] === D[i][j - 1] + 1) { out.unshift({ c: b[j - 1], t: "missing" }); j--; }
+    else { out.unshift({ c: a[i - 1], t: "extra" }); i--; }
+  }
+  return out;
+}
+const tilesHTML = (cells, cls = "") => `<div class="tiles reveal ${cls}" aria-hidden="true">${cells.map((x, i) => `<span class="tile ${x.t || ""}" style="animation-delay:${i * 28}ms">${x.c === " " ? "&nbsp;" : esc(x.c)}</span>`).join("")}</div>`;
+const wordTiles = (w, t = "ok", cls = "") => tilesHTML([...w].map((c) => ({ c, t })), cls);
+
+// ---------------- exercise generation ----------------
+function distractors(entry) {
+  const set = new Set(entry.miss.filter((m) => norm(m) !== norm(entry.word)));
+  const w = entry.word;
+  const muts = [
+    () => w.replace(/(.)\1/, "$1"),
+    () => w.replace(/([bcdfglmnprst])(?!\1)/, "$1$1"),
+    () => w.replace(/ie/, "ei"), () => w.replace(/ei/, "ie"),
+    () => w.replace(/ance/, "ence"), () => w.replace(/ence/, "ance"),
+    () => w.replace(/able$/, "ible"), () => w.replace(/ible$/, "able"),
+    () => { const i = 1 + Math.floor(Math.random() * (w.length - 2)); return w.slice(0, i) + w[i + 1] + w[i] + w.slice(i + 2); },
+  ];
+  for (const f of shuffle(muts)) { if (set.size >= 3) break; const v = f(); if (v && norm(v) !== norm(w)) set.add(v); }
+  return [...set].slice(0, 2);
+}
+function gapPattern(entry) {
+  const w = entry.word, miss = entry.miss[0] || "";
+  const hide = new Set();
+  // Hide the letters people get wrong (where the common mistake differs), plus a few more.
+  const d = miss ? diffTiles(miss, w) : [];
+  let idx = 0; for (const cell of d) { if (cell.t === "extra") continue; if (cell.t !== "ok") hide.add(idx); idx++; }
+  const want = Math.max(2, Math.round(w.length * 0.35));
+  for (const i of shuffle([...[...w].keys()])) { if (hide.size >= want) break; if (/[a-z]/i.test(w[i])) hide.add(i); }
+  return [...w].map((c, i) => (hide.has(i) ? "_" : c)).join("");
+}
+function makeItem(entry, type) {
+  const it = { entry, type };
+  if (type === "choose") it.options = shuffle([entry.word, ...distractors(entry)]);
+  if (type === "fill") it.pattern = gapPattern(entry);
+  if (type === "confuse") it.options = shuffle(entry.o);
+  if (type === "usuk-pick") { it.ask = Math.random() < 0.6 ? "us" : "uk"; it.options = shuffle([entry.us, entry.uk]); }
+  if (type === "usuk-type") { it.ask = Math.random() < 0.5 ? "uk" : "us"; it.lang = it.ask === "uk" ? "en-GB" : "en-US"; }
+  return it;
+}
+const WORD_TYPES = ["dictate", "choose", "fill", "cover", "dictate"];
+function wordItems(keys, types = WORD_TYPES) { return keys.map((k, i) => makeItem(CATALOG[k], types[i % types.length])); }
+function confuseItems(n) { return pick(CONFUSABLES.map((_, i) => "c:" + i), n).map((k) => makeItem(CATALOG[k], "confuse")); }
+function usukItems(keys) { return keys.map((k, i) => makeItem(CATALOG[k], i % 2 ? "usuk-type" : "usuk-pick")); }
+
+function newWordKeys(n) {
+  const out = [];
+  for (const l of LEVELS.slice(LEVELS.indexOf(workingLevel()))) {
+    for (const k of levelKeys(l)) { if (!S.words[k]) out.push(k); if (out.length >= n) return out; }
+  }
+  return out;
+}
+
+function buildMission() {
+  const newN = Math.min(6, NEW_PER_DAY[S.minutes] || 8);
+  const due = shuffle(Object.keys(S.words).filter((k) => isDue(k) && CATALOG[k]));
+  const dueWords = due.filter((k) => CATALOG[k].kind === "word").slice(0, 6);
+  const dueOther = due.filter((k) => CATALOG[k].kind !== "word").slice(0, 2);
+  const fresh = newWordKeys(newN);
+  let items = [...wordItems(shuffle([...dueWords, ...fresh]))];
+  for (const k of dueOther) items.push(makeItem(CATALOG[k], CATALOG[k].kind === "usuk" ? "usuk-type" : "confuse"));
+  items.push(...confuseItems(dueOther.length ? 1 : 2));
+  const usukNew = Object.keys(CATALOG).filter((k) => k.startsWith("u:") && !S.words[k]);
+  items.push(...usukItems(pick(usukNew.length ? usukNew : Object.keys(CATALOG).filter((k) => k.startsWith("u:")), 2)));
+  items = items.slice(0, 14);
+  return { kind: "mission", title: "Today's mission", items: shuffle(items) };
+}
+
+// ---------------- scoring ----------------
+function record(key, correct) {
+  const st = { ...stat(key) };
+  st.s++; correct ? st.c++ : st.w++;
+  st.b = correct ? Math.min(6, st.b + 1) : 1;
+  st.d = addDays(BOX_DAYS[st.b]).toLocaleDateString("en-CA");
+  st.l = Date.now();
+  S.words[key] = st;
+}
+function addXP(n) {
+  if (S.daily.date !== today()) S.daily = { date: today(), xp: 0 };
+  S.daily.xp += n; S.xp += n;
+  const h = S.history[today()] || { xp: 0, c: 0, t: 0 };
+  h.xp += n; S.history[today()] = h;
+}
+function markDay(correct, total) {
+  const h = S.history[today()] || { xp: 0, c: 0, t: 0 };
+  h.c += correct; h.t += total; S.history[today()] = h;
+  const t = today();
+  if (S.streak.last !== t) {
+    S.streak.count = S.streak.last && dayDiff(S.streak.last, t) === 1 ? S.streak.count + 1 : 1;
+    S.streak.last = t; S.streak.best = Math.max(S.streak.best, S.streak.count);
+  }
+}
+const dailyGoal = () => (S.minutes || 10) * 10;
+function streakNow() { return S.streak.last && dayDiff(S.streak.last, today()) <= 1 ? S.streak.count : 0; }
+
+// ---------------- plan ----------------
+function buildPlan() {
+  const from = LEVELS.indexOf(workingLevel());
+  const to = LEVELS.indexOf(S.target || "C1");
+  const perDay = NEW_PER_DAY[S.minutes] || 8;
+  const rows = []; let day = 0;
+  for (let i = from; i <= to && i >= 0; i++) {
+    const l = LEVELS[i];
+    const remaining = levelKeys(l).filter((k) => !isMastered(k)).length;
+    const days = Math.ceil(remaining / perDay) + 3; // + review and checkpoint days
+    day += days;
+    rows.push({ level: l, days, by: addDays(day) });
+  }
+  return { rows, totalDays: day };
+}
+
+// ---------------- rendering helpers ----------------
+function toast(msg) {
+  document.querySelector(".toast")?.remove();
+  const t = document.createElement("div"); t.className = "toast"; t.role = "status"; t.textContent = msg;
+  document.body.appendChild(t); setTimeout(() => t.remove(), 3200);
+}
+function go(name, extra = {}) { view = { name, ...extra }; run = null; render(); window.scrollTo(0, 0); }
+
+function topBar() {
+  const lvl = placedLevel() || "—";
+  return `<header class="top"><div class="top-inner">
+    <div class="brand"><img class="brand-mark" src="/icon.svg" alt="">${APP_NAME}</div>
+    <span class="stat-chip chip-streak" title="Day streak">${icon("flame")}${streakNow()}<span class="sr-only"> day streak</span></span>
+    <span class="stat-chip chip-level" title="Your level">${esc(lvl)}<span class="sr-only"> level</span></span>
+  </div></header>`;
+}
+function tabBar() {
+  const tabs = [["home", "Journey", "path"], ["practice", "Practice", "bolt"], ["words", "Words", "book"], ["progress", "Progress", "chart"]];
+  return `<nav class="tabs" aria-label="Main"><div class="tabs-inner">${tabs.map(([v, label, ic]) =>
+    `<button class="tab" data-go="${v}" ${view.name === v ? 'aria-current="page"' : ""}>${icon(ic)}<span>${label}</span></button>`).join("")}</div></nav>`;
+}
+function page(inner, { tabs = true } = {}) {
+  $app.innerHTML = `<div class="shell ${tabs ? "has-tabs" : ""}">${tabs ? topBar() : ""}<main class="${tabs ? "" : "bare"}">${inner}</main>${tabs ? tabBar() : ""}</div>`;
+}
+
+// ---------------- screens ----------------
+function render() {
+  if (!S) return renderWelcome();
+  if (run) return renderExercise();
+  if (!S.placement && view.name !== "placement-intro") return renderPlacementIntro();
+  const screens = { home: renderHome, practice: renderPractice, words: renderWords, progress: renderProgress, plan: renderPlanSetup, "placement-intro": renderPlacementIntro, usuk: renderUsukRule, summary: renderSummary };
+  (screens[view.name] || renderHome)();
+}
+
+function renderWelcome(restore = false) {
+  const hero = "Spell it".split("");
+  $app.innerHTML = `<div class="welcome stack-lg">
+    <div class="tiles hero" aria-hidden="true">${hero.map((c, i) => c === " " ? `<span class="gap"></span>` : `<span class="tile ${i < 5 ? "lit" : ""}" style="animation-delay:${i * 70}ms">${c}</span>`).join("")}</div>
+    <div class="stack">
+      <h1>Stop the typos. Spell English with confidence.</h1>
+      <p class="lede">A short placement test finds your level on the CEFR scale (A1 to C2). Then you get a daily plan to reach your goal, in American spelling with British variants.</p>
+    </div>
+    ${restore ? `
+    <form class="stack" id="restore-form">
+      <div class="field"><label for="code">Sync code</label>
+        <input class="input" id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-2345" maxlength="9" required></div>
+      <p class="error" id="err" role="alert"></p>
+      <button class="btn block" type="submit">Restore progress</button>
+      <button class="btn quiet block" type="button" data-act="new">I'm new here</button>
+    </form>` : `
+    <form class="stack" id="name-form">
+      <div class="field"><label for="name">What should we call you?</label>
+        <input class="input" id="name" autocomplete="given-name" maxlength="40" placeholder="Your first name" required></div>
+      <button class="btn block" type="submit">Continue</button>
+      <button class="btn quiet block" type="button" data-act="restore">I have a sync code</button>
+    </form>`}
+  </div>`;
+  const f = document.getElementById(restore ? "restore-form" : "name-form");
+  f.querySelector("input").focus();
+  f.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!restore) {
+      const name = document.getElementById("name").value.trim().slice(0, 40);
+      if (!name) return;
+      S = freshState(name); save(); ensureAccount(); go("placement-intro");
+    } else {
+      const code = document.getElementById("code").value;
+      const err = document.getElementById("err");
+      err.textContent = "";
+      try {
+        const r = await api("/api/restore", { method: "POST", body: JSON.stringify({ code }) });
+        if (!r.ok) { err.textContent = r.data.error || "That code didn't work."; return; }
+        AUTH = { id: r.data.id, secret: r.data.secret, syncCode: r.data.syncCode }; store.set(AUTH_KEY, AUTH);
+        S = r.data.state || freshState(r.data.name); store.set(STORE_KEY, S);
+        toast(`Welcome back, ${S.name}.`); go("home");
+      } catch { err.textContent = "You're offline. Connect to the internet to restore."; }
+    }
+  });
+  $app.querySelector("[data-act]")?.addEventListener("click", (e) => renderWelcome(e.currentTarget.dataset.act === "restore"));
+}
+
+function renderPlacementIntro() {
+  view = { name: "placement-intro" };
+  page(`<div class="stack-lg" style="max-width:560px;margin:0 auto;padding-top:20px">
+    <div class="stack">
+      <h1>Hi ${esc(S.name)}. Let's find your level.</h1>
+      <p class="lede">You'll hear words and type them, and pick correct spellings. It adapts as you go and takes about 5 minutes.</p>
+    </div>
+    <ul class="list">
+      <li><div class="row">${icon("headphones")}<div class="grow"><div class="title">Turn your sound on</div><div class="sub">Headphones help. Test the voice first.</div></div><button class="btn ghost small" data-act="test">Test voice</button></div></li>
+      <li><div class="row">${icon("keyboard")}<div class="grow"><div class="title">No autocorrect here</div><div class="sub">Type what you believe is right. Mistakes are useful.</div></div></div></li>
+      <li><div class="row">${icon("target")}<div class="grow"><div class="title">Scored on the CEFR scale</div><div class="sub">A1 to C2, the scale used by IELTS and TOEFL</div></div></div></li>
+    </ul>
+    <button class="btn block" data-act="start">Start placement test</button>
+  </div>`, { tabs: false });
+  $app.querySelector('[data-act="test"]').onclick = () => say("Hello. This is how words will sound.");
+  $app.querySelector('[data-act="start"]').onclick = startPlacement;
+}
+
+// ----- placement (adaptive) -----
+function startPlacement() {
+  const p = { idx: 2, results: {}, correct: 0, total: 0 };
+  run = { kind: "placement", title: "Placement test", p, items: placementStage(2), i: 0, score: 0, answered: false, log: [], missed: [], xp: 0 };
+  render();
+}
+function placementStage(idx) {
+  const keys = pick(levelKeys(LEVELS[idx]), 4);
+  return keys.map((k, i) => makeItem(CATALOG[k], i % 2 ? "choose" : "dictate"));
+}
+function placementAdvance() {
+  const p = run.p, lvl = LEVELS[p.idx];
+  const stageCorrect = run.log.slice(-4).filter(Boolean).length;
+  const passed = stageCorrect >= 3;
+  p.results[lvl] = passed;
+  let next = null;
+  if (passed && p.idx < 5 && p.results[LEVELS[p.idx + 1]] === undefined) next = p.idx + 1;
+  else if (!passed && p.idx > 0 && p.results[LEVELS[p.idx - 1]] === undefined) next = p.idx - 1;
+  if (next !== null) { p.idx = next; run.items.push(...placementStage(next)); return false; }
+  // Finished: placed level = highest level passed with every lower tested level passed.
+  let placed = -1;
+  LEVELS.forEach((l, i) => { if (p.results[l]) placed = Math.max(placed, i); });
+  if (placed >= 0) for (let i = 0; i <= placed; i++) S.passed[LEVELS[i]] = true;
+  S.placement = { level: placed >= 0 ? LEVELS[placed] : "Pre-A1", date: today(), correct: run.log.filter(Boolean).length, total: run.log.length };
+  S.startLevel = S.placement.level;
+  S.target = LEVELS[Math.min(5, Math.max(placed + 2, 3))];
+  save();
+  run = null; go("plan", { fromPlacement: true });
+  return true;
+}
+
+// ----- exercise player -----
+function startRun(session) { run = { ...session, i: 0, score: 0, answered: false, log: [], xp: 0, missed: [] }; render(); window.scrollTo(0, 0); }
+
+const KIND_LABEL = {
+  dictate: "Listen and type", choose: "Pick the correct spelling", fill: "Fill the gaps", cover: "Look, cover, write",
+  confuse: "Choose the right word", "usuk-pick": "US or UK?", "usuk-type": "Switch the spelling",
+};
+
+function renderExercise() {
+  const it = run.items[run.i];
+  if (!it) return finishRun();
+  const pct = Math.round((run.i / run.items.length) * 100);
+  const e = it.entry;
+  let body = "";
+  switch (it.type) {
+    case "dictate":
+      body = `<p class="ex-prompt">Type the word you hear.</p>
+        <div class="speak"><button class="speak-main" data-act="say" aria-label="Play word">${icon("speaker")}</button>
+        <button class="btn ghost small speak-slow" data-act="slow">Slower</button></div>${answerBox()}`; break;
+    case "fill":
+      body = `<p class="ex-prompt">Complete the word.</p>
+        <div style="margin:22px 0">${tilesHTML([...it.pattern].map((c) => ({ c: c === "_" ? " " : c, t: c === "_" ? "missing" : "hint" })))}</div>
+        <div class="speak" style="margin:0 0 20px"><button class="btn ghost small" data-act="say">${icon("speaker")} Hear it</button></div>${answerBox("Type the whole word")}`; break;
+    case "cover":
+      body = `<p class="ex-prompt">Look at the word. When it hides, type it.</p>
+        <div id="cover-zone" style="margin:28px 0">${wordTiles(e.word, "hint")}</div>
+        <div id="cover-input" hidden>${answerBox()}</div>
+        <div class="ex-actions" id="cover-go"><button class="btn" data-act="cover">I've got it</button></div>`; break;
+    case "choose":
+      body = `<p class="ex-prompt">Which spelling is correct?</p>
+        <div class="speak" style="margin:18px 0"><button class="btn ghost small" data-act="say">${icon("speaker")} Hear it</button></div>${optionsHTML(it.options)}`; break;
+    case "confuse":
+      body = `<p class="ex-sentence">${esc(e.s).replace("___", '<span class="blank">?</span>')}</p><div style="height:22px"></div>${optionsHTML(it.options)}`; break;
+    case "usuk-pick": {
+      const side = it.ask === "us" ? "American" : "British";
+      body = `<div class="side">${flag(it.ask)} ${side} spelling</div>
+        <p class="ex-prompt" style="margin-top:10px">Which is the ${side} spelling?</p>
+        <div style="display:flex;justify-content:center;margin:18px 0">${landmark(it.ask)}</div>${optionsHTML(it.options)}`; break;
+    }
+    case "usuk-type": {
+      const from = it.ask === "uk" ? "us" : "uk", shown = from === "us" ? e.us : e.uk;
+      body = `<div class="duo">
+          <div class="card">${flag(from)}<div class="word">${esc(shown)}</div><span class="muted small">${from === "us" ? "American" : "British"}</span></div>
+          <div class="card">${flag(it.ask)}<div class="word muted">?</div><span class="muted small">${it.ask === "us" ? "American" : "British"}</span></div>
+        </div>
+        <p class="ex-prompt" style="margin:22px 0 14px">Type the ${it.ask === "us" ? "American" : "British"} spelling.</p>${answerBox()}`; break;
+    }
+  }
+  page(`<div class="ex">
+    <div class="ex-top"><button class="icon-btn" data-act="quit" aria-label="End session">${icon("close")}</button>
+      <div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span style="width:${pct}%"></span></div>
+      <span class="muted small">${run.i + 1}/${run.items.length}</span></div>
+    <div class="ex-kind">${run.kind === "placement" ? "Placement · " : ""}${KIND_LABEL[it.type]}</div>
+    ${body}
+    <div id="fb"></div>
+  </div>`, { tabs: false });
+  wireExercise(it);
+}
+const answerBox = (ph = "Type here") => `<form id="ans-form"><label class="sr-only" for="ans">Your answer</label>
+  <input class="answer" id="ans" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" placeholder="${ph}">
+  <div class="ex-actions"><button class="btn" type="submit">Check</button></div></form>`;
+const optionsHTML = (opts) => `<div class="options">${opts.map((o, i) => `<button class="option" data-opt="${esc(o)}"><span class="key">${i + 1}</span>${esc(o)}</button>`).join("")}</div>`;
+
+function correctAnswer(it) {
+  if (it.type === "confuse") return it.entry.a;
+  if (it.type === "usuk-pick" || it.type === "usuk-type") return it.ask === "us" ? it.entry.us : it.entry.uk;
+  return it.entry.word;
+}
+
+function wireExercise(it) {
+  const q = (s) => $app.querySelector(s);
+  q('[data-act="quit"]').onclick = () => {
+    document.onkeydown = null;
+    if (run.kind === "placement") { run = null; return go("placement-intro"); }
+    if (run.log.length === 0 || confirm("End this session? Answers so far are saved.")) { run = null; save(); go("home"); }
+  };
+  q('[data-act="say"]')?.addEventListener("click", () => sayItem(it));
+  q('[data-act="slow"]')?.addEventListener("click", () => sayItem(it, true));
+  if (it.type === "dictate") setTimeout(() => sayItem(it), 250);
+  if (it.type === "cover") {
+    q('[data-act="cover"]').onclick = () => { q("#cover-zone").innerHTML = tilesHTML([...it.entry.word].map(() => ({ c: " ", t: "hint" }))); q("#cover-go").remove(); q("#cover-input").hidden = false; q("#ans").focus(); };
+  }
+  const form = q("#ans-form");
+  if (form) {
+    if (it.type !== "cover") q("#ans").focus();
+    form.addEventListener("submit", (e) => { e.preventDefault(); if (run.answered) return next(); const v = q("#ans").value; if (!v.trim()) return; answer(it, v); });
+  }
+  $app.querySelectorAll(".option").forEach((b) => b.addEventListener("click", () => { if (!run.answered) answer(it, b.dataset.opt, b); }));
+  document.onkeydown = (e) => {
+    if (!run) { document.onkeydown = null; return; }
+    if (e.target.closest && e.target.closest("button")) return; // buttons handle their own Enter
+    if (run.answered && e.key === "Enter" && !form) { e.preventDefault(); next(); }
+    if (!run.answered && /^[1-4]$/.test(e.key) && !form) { const b = $app.querySelectorAll(".option")[+e.key - 1]; b?.click(); }
+  };
+}
+
+function answer(it, value, btn) {
+  run.answered = true;
+  const target = correctAnswer(it);
+  const ok = norm(value) === norm(target);
+  run.log.push(ok);
+  if (ok) run.score++; else run.missed.push(it.entry.key);
+  if (run.kind !== "placement") {
+    record(it.entry.key, ok);
+    const gain = ok ? 10 : 2; run.xp += gain; addXP(gain);
+  }
+  // visual result
+  if (btn) {
+    $app.querySelectorAll(".option").forEach((b) => { b.disabled = true; if (norm(b.dataset.opt) === norm(target)) b.classList.add(ok ? "picked-ok" : "reveal-ok"); });
+    if (!ok) btn.classList.add("picked-bad");
+  } else { const inp = $app.querySelector("#ans"); inp.readOnly = true; }
+  const fb = $app.querySelector("#fb");
+  const typed = !btn;
+  let extra = "";
+  if (it.type === "confuse") extra = `<p>${esc(it.entry.why)}</p>`;
+  if (it.type.startsWith("usuk")) { const r = USUK_RULES.find((x) => x.id === it.entry.rule); extra = `<p><strong>${esc(r.title)}:</strong> ${esc(r.tip)}</p><p class="muted small" style="margin-top:6px">US ${esc(it.entry.us)} · UK ${esc(it.entry.uk)}</p>`; }
+  fb.innerHTML = `<div class="feedback ${ok ? "ok" : "bad"}" role="status">
+    <h3>${ok ? pickPraise() : "Not quite"}</h3>
+    ${typed ? (ok ? wordTiles(target, "ok", "small") : `<p class="small muted" style="margin-bottom:8px">Your answer, corrected letter by letter:</p>${tilesHTML(diffTiles(value, target), "small")}<p style="margin-top:10px">Correct: <strong class="word">${esc(target)}</strong></p>`) : (ok ? "" : `<p>Correct: <strong class="word">${esc(target)}</strong></p>`)}
+    ${extra ? `<div style="margin-top:10px">${extra}</div>` : ""}
+  </div>
+  <div class="ex-actions"><button class="btn" data-act="next">${run.i + 1 >= run.items.length && run.kind !== "placement" ? "See results" : "Continue"}</button></div>`;
+  if (form()) $app.querySelector("#ans-form .ex-actions")?.remove();
+  $app.querySelector('[data-act="next"]').onclick = next;
+  $app.querySelector('[data-act="next"]').focus();
+  if (!ok && typed && it.type !== "usuk-type") setTimeout(() => say(target, { lang: it.lang || "en-US", rate: 0.8 }), 300);
+  function form() { return $app.querySelector("#ans-form"); }
+}
+function pickPraise() { return ["Correct", "Nailed it", "Exactly", "Spot on", "Perfect"][Math.floor(Math.random() * 5)]; }
+
+function next() {
+  if (!run) return;
+  if (run.kind === "placement" && (run.i + 1) % 4 === 0) {
+    run.i++; run.answered = false;
+    if (run.i >= run.items.length && placementAdvance()) return;
+    return render();
+  }
+  run.i++; run.answered = false; render();
+}
+
+function finishRun() {
+  document.onkeydown = null;
+  const r = run; run = null;
+  const total = r.log.length, correct = r.score;
+  markDay(correct, total);
+  S.sessions++;
+  let unlocked = null;
+  if (r.kind === "checkpoint" && total && correct / total >= 0.8) { S.passed[r.level] = true; unlocked = r.level; addXP(50); r.xp += 50; }
+  if (r.kind === "mission") { addXP(20); r.xp += 20; }
+  save();
+  view = { name: "summary", result: { ...r, correct, total, unlocked } };
+  render(); window.scrollTo(0, 0);
+}
+
+function renderSummary() {
+  const r = view.result;
+  const pct = r.total ? Math.round((r.correct / r.total) * 100) : 0;
+  const isCheck = r.kind === "checkpoint";
+  const headline = isCheck ? (r.unlocked ? `${r.unlocked} checkpoint passed` : `Checkpoint not passed yet`) : pct >= 80 ? "Great session" : pct >= 50 ? "Good work" : "Every mistake counts";
+  const missed = [...new Set(r.missed)].map((k) => CATALOG[k]).filter(Boolean);
+  page(`<div class="celebrate stack-lg" style="max-width:560px;margin:0 auto">
+    <div class="stack"><div class="big-num">${pct}%</div><h1>${headline}</h1>
+      <p class="lede" style="margin:0 auto">${r.correct} of ${r.total} correct · +${r.xp} XP${isCheck && !r.unlocked ? " · you need 80% to pass" : ""}</p></div>
+    ${r.unlocked ? `<div class="card"><h3>${LEVEL_INFO[r.unlocked].name} complete</h3><p class="muted" style="margin-top:6px">Next up: ${workingLevel()}. Keep the streak going.</p></div>` : ""}
+    ${missed.length ? `<div style="text-align:left"><h3 style="margin-bottom:12px">Words to review</h3><ul class="list">${missed.map((m) => `<li><div class="row"><span class="word grow">${esc(m.kind === "usuk" ? `${m.us} / ${m.uk}` : m.word)}</span><button class="icon-btn" data-say="${esc(m.word)}" aria-label="Hear ${esc(m.word)}">${icon("speaker")}</button></div></li>`).join("")}</ul><p class="muted small" style="margin-top:8px">These come back in your next missions until you get them right.</p></div>` : ""}
+    <div class="ex-actions"><button class="btn" data-go="home">Back to journey</button></div>
+  </div>`);
+  wireCommon();
+}
+
+function renderPlanSetup() {
+  const placed = S.placement?.level;
+  const info = LEVEL_INFO[placed];
+  const targets = LEVELS.slice(Math.max(0, LEVELS.indexOf(workingLevel())));
+  const plan = buildPlan();
+  page(`<div class="stack-lg" style="max-width:600px;margin:0 auto">
+    ${view.fromPlacement ? `<div class="stack">
+      <p class="muted">Placement result</p>
+      <div style="display:flex;align-items:center;gap:16px"><div class="big-num">${esc(placed)}</div>
+        <div><h2>${info ? info.name : "Starting out"}</h2><p class="muted small">${S.placement.correct} of ${S.placement.total} correct</p></div></div>
+      <p class="lede">${info ? `Your spelling is around ${placed}. That roughly matches IELTS ${info.ielts} and TOEFL ${info.toefl} (1–6 scale) for written accuracy.` : "We'll start from the basics and move fast."}</p>
+    </div>` : `<h1>Your plan</h1>`}
+    <div class="stack"><h3>Your goal</h3>
+      <div class="seg" role="group" aria-label="Target level">${targets.map((l) => `<button data-target="${l}" aria-pressed="${S.target === l}">${l} · ${LEVEL_INFO[l].name}</button>`).join("")}</div></div>
+    <div class="stack"><h3>Daily practice</h3>
+      <div class="seg" role="group" aria-label="Minutes per day">${[5, 10, 15, 20].map((m) => `<button data-min="${m}" aria-pressed="${S.minutes === m}">${m} min</button>`).join("")}</div></div>
+    <div class="card raised"><div class="section-title" style="margin-top:0"><h3>Timeline</h3><p>About ${Math.ceil(plan.totalDays / 7)} weeks</p></div>
+      <ol class="timeline">${plan.rows.map((row, i) => `<li><span class="lvl-badge ${i === 0 ? "now" : ""}">${row.level}</span>
+        <div><div class="title" style="font-weight:600">${LEVEL_INFO[row.level].name}</div><div class="muted small">${levelKeys(row.level).length} words · checkpoint at the end</div></div>
+        <span class="muted small">by ${fmtDate(row.by)}</span></li>`).join("")}</ol></div>
+    <button class="btn block" data-act="done">${view.fromPlacement ? "Start my journey" : "Save plan"}</button>
+  </div>`, { tabs: !view.fromPlacement });
+  $app.querySelectorAll("[data-target]").forEach((b) => b.onclick = () => { S.target = b.dataset.target; save(); renderPlanSetup(); });
+  $app.querySelectorAll("[data-min]").forEach((b) => b.onclick = () => { S.minutes = +b.dataset.min; save(); renderPlanSetup(); });
+  $app.querySelector('[data-act="done"]').onclick = () => { S.plan = { setOn: today(), target: S.target, minutes: S.minutes, days: plan.totalDays }; save(); go("home"); };
+  wireCommon();
+}
+
+function greeting() { const h = new Date().getHours(); return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; }
+
+function renderHome() {
+  const goal = dailyGoal(), xpToday = S.daily.date === today() ? S.daily.xp : 0;
+  const ratio = Math.min(1, xpToday / goal), C = 2 * Math.PI * 30;
+  const wl = workingLevel();
+  const levelNodes = LEVELS.map((l) => {
+    const keys = levelKeys(l), mastered = keys.filter(isMastered).length, seen = keys.filter((k) => S.words[k]).length;
+    const state = S.passed[l] ? "done" : l === wl ? "current" : "locked";
+    return `<div class="node ${state}"><div class="node-dot">${state === "done" ? icon("check") : l}</div>
+      <div class="node-body"><div><div class="title">${l} · ${LEVEL_INFO[l].name}</div>
+        <div class="sub">${state === "locked" ? "Pass the checkpoint before it to unlock" : `${mastered} of ${keys.length} mastered · ${seen} seen`}</div></div>
+        ${state !== "locked" ? `<div class="node-actions"><button class="btn ghost small" data-practice="${l}">Practice</button>${state === "current" ? `<button class="btn small" data-check="${l}">Checkpoint</button>` : ""}</div>` : ""}
+      </div></div>`;
+  }).join("");
+  const mixMastered = CONFUSABLES.filter((_, i) => isMastered("c:" + i)).length;
+  const usukNodes = USUK_RULES.map((r) => {
+    const m = r.pairs.filter(([us]) => isMastered("u:" + us)).length;
+    return `<div class="node ${m === r.pairs.length ? "done" : "current"}"><div class="node-dot" style="${m === r.pairs.length ? "" : "background:var(--cobalt-tint);color:var(--cobalt)"}">${m === r.pairs.length ? icon("check") : `${m}/${r.pairs.length}`}</div>
+      <div class="node-body"><div><div class="title">${esc(r.title)}</div><div class="sub">${esc(r.pairs.slice(0, 2).map((p) => p.join(" / ")).join(", "))}</div></div>
+      <div class="node-actions"><button class="btn ghost small" data-rule="${r.id}">Open</button></div></div></div>`;
+  }).join("");
+  page(`<div class="stack-lg">
+    <div class="stack"><h1>${greeting()}, ${esc(S.name)}</h1></div>
+    <section class="mission" aria-label="Today's mission">
+      <div class="stack"><h2>Today's mission</h2><p>${xpToday >= goal ? "Daily goal reached. Extra practice still counts." : `${goal - xpToday} XP to your daily goal. About ${S.minutes} minutes.`}</p>
+        <div><button class="btn" data-act="mission">${xpToday ? "Keep going" : "Start"}</button></div></div>
+      <svg class="ring" viewBox="0 0 76 76" role="img" aria-label="${Math.round(ratio * 100)}% of daily goal"><circle class="track" cx="38" cy="38" r="30"/><circle class="fill" cx="38" cy="38" r="30" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - ratio)}"/><text x="38" y="44" text-anchor="middle">${Math.round(ratio * 100)}%</text></svg>
+    </section>
+
+    <section class="chapter"><div class="chapter-head"><div><h2>Spelling path</h2><p>American spelling, level by level. Pass each checkpoint with 80%.</p></div></div>
+      <div class="path">${levelNodes}</div></section>
+
+    <section class="chapter"><div class="chapter-head"><div><h2>Classic mix-ups</h2><p>The mistakes people notice: their, there, they're and friends.</p></div></div>
+      <div class="path"><div class="node current"><div class="node-dot" style="background:var(--gold);color:#fff">${icon("alert")}</div>
+        <div class="node-body"><div><div class="title">${mixMastered} of ${CONFUSABLES.length} mastered</div><div class="sub">Choose the right word in context</div></div>
+        <div class="node-actions"><button class="btn ghost small" data-act="mix">Practice</button></div></div></div></div></section>
+
+    <section class="chapter"><div class="chapter-head"><div class="flags">${flag("us")}${flag("uk")}</div><div><h2>US and UK spelling</h2><p>Know both. Write American by default.</p></div></div>
+      <div class="path">${usukNodes}</div></section>
+
+    <section class="chapter"><div class="chapter-head"><div><h2>Coming next</h2><p>New chapters unlock in future updates.</p></div></div>
+      <div class="path">${FUTURE_CHAPTERS.map((c) => `<div class="node locked"><div class="node-dot">${icon("lock")}</div><div class="node-body"><div><div class="title">${esc(c.title)}</div><div class="sub">${esc(c.about)}</div></div><span class="tag">${c.version}</span></div></div>`).join("")}</div></section>
+  </div>`);
+  wireCommon();
+}
+
+function levelSession(l, checkpoint = false) {
+  const keys = levelKeys(l);
+  if (checkpoint) return { kind: "checkpoint", level: l, title: `${l} checkpoint`, items: wordItems(pick(keys, 12), ["dictate", "choose", "fill", "dictate"]) };
+  const weak = keys.filter((k) => !isMastered(k));
+  return { kind: "practice", title: `${l} practice`, items: wordItems(pick(weak.length >= 6 ? weak : keys, 10)) };
+}
+
+function renderUsukRule() {
+  const r = USUK_RULES.find((x) => x.id === view.rule);
+  page(`<div class="stack-lg" style="max-width:600px;margin:0 auto">
+    <button class="btn quiet" data-go="home" style="padding-left:0">${icon("back")} Journey</button>
+    <div class="stack"><h1>${esc(r.title)}</h1><p class="lede">${esc(r.tip)}</p></div>
+    <div class="duo">
+      <div class="card">${landmark("us")}<span class="side">${flag("us")} American</span></div>
+      <div class="card">${landmark("uk")}<span class="side">${flag("uk")} British</span></div>
+    </div>
+    <ul class="list">${r.pairs.map(([us, uk]) => `<li><div class="row">
+      <button class="grow row" style="padding:0;min-height:0" data-say="${esc(us)}" data-lang="en-US"><span class="word">${esc(us)}</span></button>
+      <button class="grow row" style="padding:0;min-height:0;justify-content:flex-end" data-say="${esc(uk)}" data-lang="en-GB"><span class="word muted">${esc(uk)}</span></button>
+      ${isMastered("u:" + us) ? `<span style="color:var(--mint)">${icon("check")}</span>` : ""}</div></li>`).join("")}</ul>
+    <p class="muted small">Tap a word to hear it in an American or British voice.</p>
+    <div class="grid-2"><button class="btn ghost" data-act="flash">Flashcards</button><button class="btn" data-act="quiz">Quiz me</button></div>
+  </div>`);
+  $app.querySelector('[data-act="quiz"]').onclick = () => startRun({ kind: "usuk", title: r.title, items: usukItems(shuffle(r.pairs.map(([us]) => "u:" + us)).concat(shuffle(r.pairs.map(([us]) => "u:" + us)).slice(0, 3))) });
+  $app.querySelector('[data-act="flash"]').onclick = () => startFlash(r.pairs.map(([us]) => "u:" + us), r.title);
+  wireCommon();
+}
+
+// ----- flashcards (self-graded) -----
+function startFlash(keys, title) { view = { name: "flash", keys: shuffle(keys), i: 0, title, got: 0, back: view.name === "usuk" ? { name: "usuk", rule: view.rule } : { name: view.name } }; renderFlash(); }
+function renderFlash() {
+  const v = view, k = v.keys[v.i];
+  if (!k) { markDay(v.got, v.keys.length); save(); toast(`Flashcards done: ${v.got} of ${v.keys.length} known.`); view = v.back; return render(); }
+  const e = CATALOG[k], isUsuk = e.kind === "usuk";
+  const front = isUsuk ? `<span class="side">${flag("us")} American</span><div class="flash-word">${esc(e.us)}</div><span class="muted small">Tap to see the British spelling</span>`
+    : `<button class="speak-main" data-say="${esc(e.word)}" aria-label="Play word">${icon("speaker")}</button><span class="muted">Spell it in your head, then tap the card</span>`;
+  const back = isUsuk ? `<span class="side">${flag("uk")} British</span><div class="flash-word">${esc(e.uk)}</div>` : `${wordTiles(e.word, "ok")}`;
+  page(`<div class="ex">
+    <div class="ex-top"><button class="icon-btn" data-act="quit" aria-label="Close">${icon("close")}</button>
+      <div class="bar"><span style="width:${Math.round((v.i / v.keys.length) * 100)}%"></span></div><span class="muted small">${v.i + 1}/${v.keys.length}</span></div>
+    <div class="ex-kind">${esc(v.title)} · Flashcards</div>
+    <div class="flash"><div class="flash-card" id="card" role="button" tabindex="0" aria-label="Flip card"><div class="flash-face">${front}</div><div class="flash-face back">${back}</div></div></div>
+    <div class="ex-actions" id="grade" hidden><button class="btn ghost" data-g="0">Still learning</button><button class="btn" data-g="1">I knew it</button></div>
+  </div>`, { tabs: false });
+  const card = $app.querySelector("#card");
+  const flip = (e) => { if (e?.target.closest("[data-say]")) return; card.classList.add("flipped"); $app.querySelector("#grade").hidden = false; if (isUsuk) say(CATALOG[k].uk, { lang: "en-GB" }); };
+  card.onclick = flip; card.onkeydown = (ev) => { if (ev.key === " " || ev.key === "Enter") { ev.preventDefault(); flip(); } };
+  $app.querySelectorAll("[data-g]").forEach((b) => b.onclick = () => { const ok = b.dataset.g === "1"; record(k, ok); addXP(ok ? 4 : 1); if (ok) v.got++; v.i++; renderFlash(); });
+  $app.querySelector('[data-act="quit"]').onclick = () => { save(); view = v.back; render(); };
+  wireCommon();
+  if (!isUsuk) setTimeout(() => say(e.word), 250);
+}
+
+function renderPractice() {
+  const wl = workingLevel();
+  const modes = [
+    ["speaker", "Dictation", "Hear a word, type it", () => startRun({ kind: "practice", title: "Dictation", items: wordItems(practiceKeys(10), ["dictate"]) })],
+    ["eye", "Look, cover, write", "The classic memory method", () => startRun({ kind: "practice", title: "Look, cover, write", items: wordItems(practiceKeys(8), ["cover"]) })],
+    ["list", "Pick the spelling", "Spot the correct one", () => startRun({ kind: "practice", title: "Quiz", items: wordItems(practiceKeys(10), ["choose"]) })],
+    ["puzzle", "Fill the gaps", "Find the missing letters", () => startRun({ kind: "practice", title: "Fill the gaps", items: wordItems(practiceKeys(10), ["fill"]) })],
+    ["alert", "Classic mix-ups", "their, there, they're…", () => startRun({ kind: "mix", title: "Mix-ups", items: confuseItems(10) })],
+    ["globe", "US ⇄ UK", "Flashcards for both spellings", () => startFlash(pick(Object.keys(CATALOG).filter((k) => k.startsWith("u:")), 12), "US and UK")],
+  ];
+  page(`<div class="stack-lg">
+    <div class="stack"><h1>Practice</h1><p class="lede">Free practice at ${wl}, with your weakest words mixed in.</p></div>
+    <div class="grid-3">${modes.map(([ic, t, s], i) => `<button class="mode" data-mode="${i}">${icon(ic)}<span class="title">${t}</span><span class="sub">${s}</span></button>`).join("")}</div>
+  </div>`);
+  $app.querySelectorAll("[data-mode]").forEach((b) => b.onclick = () => modes[+b.dataset.mode][3]());
+  wireCommon();
+}
+function practiceKeys(n) {
+  const weak = weakest(20).map((x) => x.key).filter((k) => CATALOG[k].kind === "word");
+  const lvl = levelKeys(workingLevel()).filter((k) => !isMastered(k));
+  const pool = [...new Set([...pick(weak, Math.ceil(n / 3)), ...shuffle(lvl)])];
+  return (pool.length >= n ? pool : [...pool, ...pick(levelKeys(workingLevel()), n)]).slice(0, n);
+}
+
+function weakest(n = 15) {
+  return Object.entries(S.words).filter(([k, st]) => CATALOG[k] && st.w > 0 && st.b < MASTERED_BOX)
+    .map(([k, st]) => ({ key: k, st, score: st.w / st.s + st.w * 0.1 }))
+    .sort((a, b) => b.score - a.score).slice(0, n);
+}
+const label = (e) => e.kind === "usuk" ? `${e.us} / ${e.uk}` : e.kind === "confuse" ? e.o.join(" / ") : e.word;
+
+function renderWords() {
+  const weak = weakest(20);
+  const learned = Object.entries(S.words).filter(([k]) => CATALOG[k] && isMastered(k)).sort((a, b) => b[1].l - a[1].l);
+  const row = (k, st, extra = "") => { const e = CATALOG[k]; return `<li><div class="row"><div class="grow"><div class="word">${esc(label(e))}</div>
+    <div class="sub">${e.kind === "word" ? e.level : e.kind === "usuk" ? "US / UK" : "Mix-up"} · ${st.c} of ${st.s} correct</div></div>${extra}
+    ${e.kind !== "confuse" ? `<button class="icon-btn" data-say="${esc(e.word)}" aria-label="Hear ${esc(e.word)}">${icon("speaker")}</button>` : ""}</div></li>`; };
+  page(`<div class="stack-lg">
+    <div class="stack"><h1>Your words</h1><p class="lede">${learned.length} mastered · ${weak.length} need work</p></div>
+    <section><div class="section-title"><h2>Weakest words</h2>${weak.length ? `<button class="btn small" data-act="drill">Drill these</button>` : ""}</div>
+      ${weak.length ? `<ul class="list">${weak.map((x) => row(x.key, x.st, `<div style="width:64px" class="bar"><span style="width:${Math.round((x.st.c / x.st.s) * 100)}%;background:var(--coral)"></span></div>`)).join("")}</ul>`
+        : `<div class="card empty">No weak words yet. Words you miss will appear here so you can drill them.</div>`}</section>
+    <section><div class="section-title"><h2>Mastered</h2><p>Correct four times in a row, spaced over days</p></div>
+      ${learned.length ? `<ul class="list">${learned.slice(0, 60).map(([k, st]) => row(k, st)).join("")}</ul>` : `<div class="card empty">Words move here after you get them right four times in a row on different days.</div>`}</section>
+  </div>`);
+  $app.querySelector('[data-act="drill"]')?.addEventListener("click", () => {
+    const keys = weak.map((x) => x.key).slice(0, 10);
+    startRun({ kind: "practice", title: "Weak words", items: keys.map((k, i) => { const e = CATALOG[k]; return makeItem(e, e.kind === "usuk" ? "usuk-type" : e.kind === "confuse" ? "confuse" : i % 2 ? "dictate" : "cover"); }) });
+  });
+  wireCommon();
+}
+
+function renderProgress() {
+  const placed = placedLevel();
+  const all = Object.entries(S.words).filter(([k]) => CATALOG[k]);
+  const mastered = all.filter(([k]) => isMastered(k)).length;
+  const tot = all.reduce((a, [, s]) => [a[0] + s.c, a[1] + s.s], [0, 0]);
+  const acc = tot[1] ? Math.round((tot[0] / tot[1]) * 100) : 0;
+  const days = [...Array(14)].map((_, i) => { const d = addDays(i - 13).toLocaleDateString("en-CA"); return { d, xp: S.history[d]?.xp || 0 }; });
+  const max = Math.max(dailyGoal(), ...days.map((x) => x.xp));
+  const plan = buildPlan();
+  const tgt = S.target || "C1";
+  const startDay = S.plan?.setOn;
+  page(`<div class="stack-lg">
+    <div class="stack"><h1>Progress</h1><p class="lede">You're at ${placed || "Pre-A1"}, working toward ${tgt}. ${plan.rows.length ? `At ${S.minutes} minutes a day, you reach ${tgt} around ${fmtDate(addDays(plan.totalDays))}.` : "Goal reached. Set a new one."}</p></div>
+    <div class="grid-2">
+      <div class="metric"><div class="value">${mastered}</div><div class="label">Words mastered</div></div>
+      <div class="metric"><div class="value">${acc}%</div><div class="label">Accuracy, all time</div></div>
+      <div class="metric"><div class="value">${streakNow()}</div><div class="label">Day streak · best ${S.streak.best}</div></div>
+      <div class="metric"><div class="value">${S.xp}</div><div class="label">Total XP</div></div>
+    </div>
+    <section class="card raised"><div class="section-title" style="margin-top:0"><h3>Last 14 days</h3><p>XP per day</p></div>
+      <svg class="chart" viewBox="0 0 420 140" role="img" aria-label="XP per day for the last 14 days">
+        <line x1="0" x2="420" y1="${120 - (dailyGoal() / max) * 100}" y2="${120 - (dailyGoal() / max) * 100}" stroke="var(--gold)" stroke-dasharray="4 4"/>
+        ${days.map((x, i) => { const h = Math.max(3, (x.xp / max) * 100); return `<rect class="${x.xp ? "b" : "z"}" x="${i * 30 + 4}" y="${120 - h}" width="22" height="${h}" rx="5"><title>${x.d}: ${x.xp} XP</title></rect>`; }).join("")}
+        <text x="0" y="138">${fmtDate(new Date(days[0].d))}</text><text x="420" y="138" text-anchor="end">Today</text>
+      </svg><p class="muted small">Dashed line: your daily goal (${dailyGoal()} XP)</p></section>
+    <section><div class="section-title"><h2>Levels</h2><p>Words mastered per level</p></div>
+      <ul class="list">${LEVELS.map((l) => { const k = levelKeys(l), m = k.filter(isMastered).length; return `<li><div class="row"><span class="lvl-badge ${S.passed[l] ? "done" : l === workingLevel() ? "now" : ""}">${l}</span><div class="grow"><div class="title">${LEVEL_INFO[l].name}</div><div class="bar ${S.passed[l] ? "mint" : ""}" style="margin-top:8px"><span style="width:${Math.round((m / k.length) * 100)}%"></span></div></div><span class="muted small">${m}/${k.length}</span></div></li>`; }).join("")}</ul></section>
+    <section class="card raised"><div class="section-title" style="margin-top:0"><h3>How levels compare</h3><p>Approximate</p></div>
+      <table class="equiv"><thead><tr><th>CEFR</th><th>Level</th><th>IELTS</th><th>TOEFL (1–6)</th></tr></thead><tbody>
+      ${LEVELS.map((l) => `<tr class="${l === placed ? "you" : ""}"><td>${l}</td><td>${LEVEL_INFO[l].name}</td><td>${LEVEL_INFO[l].ielts}</td><td>${LEVEL_INFO[l].toefl}</td></tr>`).join("")}</tbody></table>
+      <p class="muted small" style="margin-top:12px">Your level here measures spelling accuracy, aligned to CEFR word bands. It is a practice guide, not an official IELTS or TOEFL score.</p></section>
+    <section><div class="section-title"><h2>Plan</h2><button class="btn ghost small" data-go="plan">Edit plan</button></div>
+      <div class="card"><p>Goal ${tgt} · ${S.minutes} min a day${startDay ? ` · started ${fmtDate(new Date(startDay))}` : ""}</p></div></section>
+    <section><div class="section-title"><h2>Account</h2></div>
+      <ul class="list">
+        <li><div class="row"><div class="grow"><div class="title">Name</div><div class="sub">${esc(S.name)}</div></div><button class="btn ghost small" data-act="rename">Change</button></div></li>
+        <li><div class="row"><div class="grow"><div class="title">Sync code</div><div class="sub">${AUTH ? `Use <strong class="word">${esc(AUTH.syncCode)}</strong> to open your progress on another device. Keep it private.` : "Not synced yet. Connect to the internet to back up your progress."}</div></div>${AUTH ? `<button class="btn ghost small" data-act="copy">Copy</button>` : `<button class="btn ghost small" data-act="sync">Sync now</button>`}</div></li>
+        <li><div class="row"><div class="grow"><div class="title">Dictation voice</div><div class="sub">Accent used for spelling words</div></div>
+          <div class="seg"><button data-voice="en-US" aria-pressed="${S.voice !== "en-GB"}">US</button><button data-voice="en-GB" aria-pressed="${S.voice === "en-GB"}">UK</button></div></div></li>
+        <li><div class="row"><div class="grow"><div class="title">Retake placement test</div><div class="sub">Your word history stays</div></div><button class="btn ghost small" data-act="retake">Retake</button></div></li>
+        <li><div class="row"><div class="grow"><div class="title">Use a different learner</div><div class="sub">Sign out on this device. Restore anytime with the sync code.</div></div><button class="btn ghost small" data-act="signout">Sign out</button></div></li>
+      </ul><p class="muted small" style="margin-top:12px">${APP_NAME} v${VERSION}</p></section>
+  </div>`);
+  const on = (a, f) => $app.querySelector(`[data-act="${a}"]`)?.addEventListener("click", f);
+  on("rename", () => { const n = prompt("Your name", S.name); if (n && n.trim()) { S.name = n.trim().slice(0, 40); save(); render(); } });
+  on("copy", () => navigator.clipboard?.writeText(AUTH.syncCode).then(() => toast("Sync code copied")));
+  on("sync", async () => { await ensureAccount(); render(); });
+  on("retake", () => { if (confirm("Retake the placement test? Your level will be set again.")) { S.placement = null; S.passed = {}; save(); go("placement-intro"); } });
+  on("signout", () => { if (confirm(AUTH ? `Sign out? Write down your sync code first: ${AUTH.syncCode}` : "Sign out? This progress is not synced and will be lost.")) { pushCloud(); store.del(STORE_KEY); store.del(AUTH_KEY); S = null; AUTH = null; render(); } });
+  $app.querySelectorAll("[data-voice]").forEach((b) => b.onclick = () => { S.voice = b.dataset.voice; save(); render(); say("This is your dictation voice.", { lang: S.voice }); });
+  wireCommon();
+}
+
+function wireCommon() {
+  $app.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => go(b.dataset.go)));
+  $app.querySelectorAll("[data-say]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); say(b.dataset.say, { lang: b.dataset.lang || S?.voice || "en-US" }); }));
+  $app.querySelector('[data-act="mission"]')?.addEventListener("click", () => startRun(buildMission()));
+  $app.querySelector('[data-act="mix"]')?.addEventListener("click", () => startRun({ kind: "mix", title: "Mix-ups", items: confuseItems(10) }));
+  $app.querySelectorAll("[data-practice]").forEach((b) => b.addEventListener("click", () => startRun(levelSession(b.dataset.practice))));
+  $app.querySelectorAll("[data-check]").forEach((b) => b.addEventListener("click", () => startRun(levelSession(b.dataset.check, true))));
+  $app.querySelectorAll("[data-rule]").forEach((b) => b.addEventListener("click", () => go("usuk", { rule: b.dataset.rule })));
+}
+
+// ---------------- boot ----------------
+S = store.get(STORE_KEY);
+AUTH = store.get(AUTH_KEY);
+if (S && S.daily?.date !== today()) S.daily = { date: today(), xp: 0 };
+render();
+if (S) { pullCloud(); if (!AUTH) ensureAccount(); }
+window.addEventListener("online", () => { if (S) { ensureAccount(); pushCloud(); } });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden" && S) pushCloud(); });
