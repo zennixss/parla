@@ -7,7 +7,7 @@
 3. **Designed**: screens follow [docs/DESIGN.md](docs/DESIGN.md) and are approved by the owner.
 4. **Build now**: the owner says "build now" and ticks which planned features go in; the rest move to the next build.
 5. **In progress**: work on a branch `feature/F-xxx-short-name`.
-6. **Review**: pull request; the LM check (see CLAUDE.md) must pass.
+6. **Review**: pull request; the Parla check (see CLAUDE.md) must pass.
 7. **Done**: merged into `main`; Cloudflare deploys it automatically.
 
 ## Versions

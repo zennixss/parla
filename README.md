@@ -1,4 +1,6 @@
-# Language Master
+# Parla
+
+Parla (Italian for "speak") is an English-learning game for adults.
 
 A web app that fixes English spelling for good. It finds your level with an adaptive placement test, maps it to the CEFR scale (A1–C2, the scale IELTS and TOEFL report against), builds a plan with a timeline to your goal, and trains you every day with dictation, quizzes, gap-fills, flashcards and spaced repetition.
 

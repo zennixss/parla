@@ -1,6 +1,6 @@
 {
-  // Language Master: one Cloudflare Worker serves the web app (public/) and the API (src/worker.js).
-  "name": "langmaster",
+  // Parla: one Cloudflare Worker serves the web app (public/) and the API (src/worker.js).
+  "name": "parla",
   "main": "src/worker.js",
   "compatibility_date": "2026-11-01",
   "assets": {

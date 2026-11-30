@@ -3,12 +3,12 @@
 | Piece | Name | Status |
 |---|---|---|
 | D1 database (learners, progress) | `langmaster` (id 45e2fbc2-5038-45c0-80ef-5218be83e54b, Western Europe) | Created, tables applied |
-| Worker (app + API) | `langmaster` | Deploys after one of the two options below |
+| Worker (app + API) | `parla` | Deploys after one of the two options below |
 
 ## Option A: connect the GitHub repo in Cloudflare (simplest, same as Mark+)
 1. Cloudflare dashboard → **Workers & Pages → Create → Import a repository**.
 2. Pick this repo. Build command: leave empty. Deploy command: `npx wrangler deploy`.
-3. Save. Cloudflare deploys now and on every push to `main`. The address will be `langmaster.<your-subdomain>.workers.dev`.
+3. Save. Cloudflare deploys now and on every push to `main`. The address will be `parla.<your-subdomain>.workers.dev`.
 
 ## Option B: GitHub Actions
 Add repository secrets `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers", plus D1 edit) and `CLOUDFLARE_ACCOUNT_ID`. The `deploy` workflow then publishes on every push to `main`. It skips quietly until the secrets exist.

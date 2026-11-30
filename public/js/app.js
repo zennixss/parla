@@ -1,8 +1,8 @@
-// Language Master v0.1 — single-page app. No build step, no framework.
+// Parla v0.1 — single-page app. No build step, no framework.
 import { LEVELS, LEVEL_INFO, WORDS, CONFUSABLES, USUK_RULES, FUTURE_CHAPTERS } from "./content.js";
 import { icon, flag, landmark } from "./icons.js";
 
-export const APP_NAME = "Language Master";
+export const APP_NAME = "Parla";
 const VERSION = "0.1.0";
 const STORE_KEY = "lm.state.v1";
 const AUTH_KEY = "lm.auth.v1";

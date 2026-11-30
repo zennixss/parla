@@ -1,4 +1,4 @@
-// Language Master API (Cloudflare Worker).
+// Parla API (Cloudflare Worker).
 // Serves the app from /public (static assets) and a small JSON API backed by D1.
 //
 // Identity model (v0.1): no passwords.
