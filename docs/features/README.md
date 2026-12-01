@@ -32,6 +32,30 @@ Status: Idea → Planned → In progress → Done. Priority: Must, Should, Could
 | F-023 | Badges (16), weekly goal (3 to 7 days), one streak freeze per week | Should | Done |
 | F-024 | Installable app (PNG icons, manifest) with offline mode (service worker) | Should | Done |
 
+## 0.2.1 Mobile polish and account (stable beta)
+
+| # | Feature | Priority | Status |
+|---|---|---|---|
+| F-031 | Fix mobile sizes after sign-in (mixed big and small text) and show "Parla" on the welcome screen instead of "Spell it" | Must | Done |
+| F-032 | App-like fit on iPhone: each screen fits one page without scrolling where possible (safe areas, compact spacing) | Must | Done |
+| F-033 | Account page: show and edit name, show sync code, generate a code to sign in on a new device | Must | Done |
+| F-034 | Inline mistake highlighting: mark wrong, missing and extra letters inside the word you typed, readable at a glance | Must | Done |
+| F-035 | New look: soft clay style with Sky and sun colors (decision 0004) | Should | Done (0.2.3) |
+| F-036 | More natural voice: replace robotic browser voice (free option: Cloudflare Workers AI text-to-speech, best device voices as fallback) | Must | Done (0.2.3) |
+
+## 0.2.2 Audit fixes
+
+| # | Feature | Priority | Status |
+|---|---|---|---|
+| F-037 | 360 audit fixes: merge progress across devices, safe sign out, time-zone date bugs, short-word answer bug, duplicate sign-up, security headers | Must | Done |
+
+## 0.2.4 Weak words
+
+| # | Feature | Priority | Status |
+|---|---|---|---|
+| F-038 | Weakest-words list with focused training per word; weak words come back more often in daily practice until typed correctly 5 times in a row, then return now and then to confirm; a miss puts the word back on the list | Must | Planned (0.2.4) |
+| F-039 | Stay signed in on every device: signing in on a new device no longer signs out the old one | Must | Planned |
+
 ## Later (ideas, not yet planned in detail)
 
 | # | Feature | Priority | Status |

@@ -15,3 +15,6 @@ Add repository secrets `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers
 
 ## Safety
 Tokens live only in GitHub Secrets and Cloudflare. The database stores names, a hashed device key, sync codes and learning progress; no emails or passwords in v0.1.
+
+## Natural voice (v0.2.3)
+`wrangler.jsonc` has an `ai` binding (Workers AI). Nothing to create; it is free up to 10,000 neurons a day. See docs/decisions/0005-natural-voice.md for the daily cap and the optional R2 bucket for later.
