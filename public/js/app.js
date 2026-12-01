@@ -4,7 +4,7 @@ import { icon, flag, landmark } from "./icons.js";
 import { RULES } from "./rules.js";
 
 export const APP_NAME = "Parla";
-const VERSION = "0.2.2";
+const VERSION = "0.2.3";
 const STORE_KEY = "lm.state.v1";
 const AUTH_KEY = "lm.auth.v1";
 const BOX_DAYS = [0, 1, 2, 4, 7, 15, 30]; // Leitner review intervals
@@ -167,20 +167,67 @@ function voiceFor(lang) {
   const pool = voices.filter((v) => v.lang?.replace("_", "-").startsWith(lang));
   return prefs.map((p) => pool.find((v) => v.name.includes(p))).find(Boolean) || pool[0] || null;
 }
-function say(text, { lang = S?.voice || "en-US", rate = 0.9 } = {}) {
+function deviceSay(text, lang, rate) {
   if (!window.speechSynthesis) { toast("Your browser can't read words aloud. Try Safari or Chrome."); return; }
-  speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = lang; u.rate = rate; const v = voiceFor(lang); if (v) u.voice = v;
   speechSynthesis.speak(u);
 }
-function sayItem(it, mode = "full") {
-  const lang = it.lang || "en-US", w = it.entry.word, ctx = it.entry.ctx;
-  if (mode === "slow") return say(w, { lang, rate: 0.5 });
-  if (mode === "sentence" && ctx) return say(ctx.replace("___", w), { lang, rate: 0.9 });
-  if (mode === "full" && ctx) return say(`${w}. ${ctx.replace("___", w)}. ${w}.`, { lang, rate: 0.88 });
-  say(w, { lang, rate: 0.9 });
+// Natural voice (v0.2.3): clips come from Cloudflare Workers AI and stay on the device after the first play.
+// If a clip can't be fetched (offline, daily limit, not set up), the device voice reads it instead.
+const player = typeof Audio === "function" ? new Audio() : null;
+const clips = new Map(); // "us|text" -> Promise<object URL or null>
+let playToken = 0, naturalDown = 0;
+function clip(text, lang) {
+  const v = lang === "en-GB" ? "uk" : "us", key = v + "|" + text;
+  if (!clips.has(key)) {
+    clips.set(key, (async () => {
+      if (!navigator.onLine && !navigator.serviceWorker?.controller) return null;
+      if (Date.now() < naturalDown) return null; // limit reached recently: don't keep asking
+      try {
+        const r = await fetch(`/api/tts?v=${v}&t=${encodeURIComponent(text)}`);
+        if (!r.ok) { if (r.status === 503) naturalDown = Date.now() + 10 * 60 * 1000; clips.delete(key); return null; }
+        return URL.createObjectURL(await r.blob());
+      } catch { clips.delete(key); return null; }
+    })());
+  }
+  return clips.get(key);
 }
+function playUrl(url, rate, token) {
+  return new Promise((resolve) => {
+    if (token !== playToken) return resolve(false);
+    player.src = url; player.playbackRate = rate; player.preservesPitch = true;
+    player.onended = () => resolve(true); player.onerror = () => resolve(false);
+    player.play().catch(() => resolve(false));
+  });
+}
+// parts: [{ text, rate }] spoken in order. rate 1 = normal; device voice uses its own pace.
+async function speak(parts, lang = S?.voice || "en-US") {
+  const token = ++playToken;
+  window.speechSynthesis?.cancel(); player?.pause();
+  const natural = player && S?.naturalVoice !== false;
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    const url = natural ? await clip(p.text, lang) : null;
+    if (token !== playToken) return;
+    if (!url || !(await playUrl(url, p.rate, token))) {
+      if (token !== playToken) return;
+      for (const q of parts.slice(i)) deviceSay(q.text, lang, q.rate * 0.9);
+      return;
+    }
+  }
+}
+function say(text, { lang = S?.voice || "en-US", rate = 0.9 } = {}) { speak([{ text, rate: rate / 0.9 }], lang); }
+function sayItem(it, mode = "full") {
+  const lang = it.lang || S?.voice || "en-US", w = it.entry.word, ctx = it.entry.ctx;
+  const sentence = ctx ? ctx.replace("___", w) : null;
+  if (mode === "slow") return speak([{ text: w, rate: 0.65 }], lang);
+  if (mode === "sentence" && sentence) return speak([{ text: sentence, rate: 1 }], lang);
+  if (mode === "full" && sentence) return speak([{ text: w, rate: 1 }, { text: sentence, rate: 1 }, { text: w, rate: 1 }], lang);
+  speak([{ text: w, rate: 1 }], lang);
+}
+// Phones only allow sound after a tap: unlock the player on the first touch.
+document.addEventListener("pointerdown", () => { if (player && !player.src) { player.src = "/silence.mp3"; player.play().catch(() => {}); } }, { once: true });
 
 // ---------------- letter diff ----------------
 function diffTiles(typed, target) {
@@ -773,7 +820,7 @@ function renderHome() {
         <div class="node-actions"><button class="btn ghost small" data-lesson="${r.id}">Learn</button></div></div></div>`; }).join("")}</div></section>
 
     <section class="chapter"><div class="chapter-head"><div><h2>Classic mix-ups</h2><p>The mistakes people notice: their, there, they're and friends.</p></div></div>
-      <div class="path"><div class="node current"><div class="node-dot" style="background:var(--gold);color:#fff">${icon("alert")}</div>
+      <div class="path"><div class="node current"><div class="node-dot" style="background:var(--gold);color:var(--gold-ink);box-shadow:0 5px 0 var(--gold-edge)">${icon("alert")}</div>
         <div class="node-body"><div><div class="title">${mixMastered} of ${CONFUSABLES.length} mastered</div><div class="sub">Choose the right word in context</div></div>
         <div class="node-actions"><button class="btn ghost small" data-act="mix">Practice</button></div></div></div></div></section>
 
@@ -970,6 +1017,8 @@ function renderAccount() {
     <ul class="list">
       <li><div class="row"><div class="grow"><div class="title">Dictation voice</div><div class="sub">Accent used for spelling words</div></div>
         <div class="seg"><button data-voice="en-US" aria-pressed="${S.voice !== "en-GB"}">US</button><button data-voice="en-GB" aria-pressed="${S.voice === "en-GB"}">UK</button></div></div></li>
+      <li><div class="row"><div class="grow"><div class="title">Natural voice</div><div class="sub">Clear human-like voice when online. Off uses your device voice.</div></div>
+        <div class="seg"><button data-nat="1" aria-pressed="${S.naturalVoice !== false}">On</button><button data-nat="0" aria-pressed="${S.naturalVoice === false}">Off</button></div></div></li>
       ${standalone ? "" : `<li><div class="row"><div class="grow"><div class="title">Install ${APP_NAME}</div><div class="sub">${ios ? "In Safari, tap Share, then Add to Home Screen." : "Add it to your home screen. It works offline too."}</div></div>${ios ? "" : `<button class="btn ghost small" data-act="install">Install</button>`}</div></li>`}
       <li><div class="row"><div class="grow"><div class="title">Retake placement test</div><div class="sub">Your word history stays</div></div><button class="btn ghost small" data-act="retake">Retake</button></div></li>
       <li><div class="row"><div class="grow"><div class="title">Sign out</div><div class="sub">Sign in again anytime with your code</div></div><button class="btn ghost small" data-act="signout">Sign out</button></div></li>
@@ -996,6 +1045,7 @@ function renderAccount() {
     }
     store.del(STORE_KEY); store.del(AUTH_KEY); S = null; AUTH = null; render();
   });
+  $app.querySelectorAll("[data-nat]").forEach((b) => b.onclick = () => { S.naturalVoice = b.dataset.nat === "1"; save(); render(); say("This is your dictation voice.", { lang: S.voice }); });
   $app.querySelectorAll("[data-voice]").forEach((b) => b.onclick = () => { S.voice = b.dataset.voice; save(); render(); say("This is your dictation voice.", { lang: S.voice }); });
   wireCommon();
 }

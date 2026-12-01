@@ -40,8 +40,8 @@ Status: Idea → Planned → In progress → Done. Priority: Must, Should, Could
 | F-032 | App-like fit on iPhone: each screen fits one page without scrolling where possible (safe areas, compact spacing) | Must | Done |
 | F-033 | Account page: show and edit name, show sync code, generate a code to sign in on a new device | Must | Done |
 | F-034 | Inline mistake highlighting: mark wrong, missing and extra letters inside the word you typed, readable at a glance | Must | Done |
-| F-035 | New look: soft clay style with Sky and sun colors (decision 0004) | Should | Planned (0.2.3) |
-| F-036 | More natural voice: replace robotic browser voice (free option: Cloudflare Workers AI text-to-speech, best device voices as fallback) | Must | Planned (0.2.3) |
+| F-035 | New look: soft clay style with Sky and sun colors (decision 0004) | Should | Done (0.2.3) |
+| F-036 | More natural voice: replace robotic browser voice (free option: Cloudflare Workers AI text-to-speech, best device voices as fallback) | Must | Done (0.2.3) |
 
 ## 0.2.2 Audit fixes
 

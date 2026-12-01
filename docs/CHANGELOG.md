@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.3 (2026-12-01)
+- New look: soft clay buttons, tiles and cards in Sky and sun colors (blue, sunflower, tangerine), with a rounded font. Mistakes are now warm tangerine instead of red. Dark mode is deep navy.
+- Natural voice: words and sentences are read by a human-like voice (American or British). Each clip is kept on your device after the first play, so it works offline. If the natural voice is not available, your device voice reads instead. You can turn it off in Account.
+- The dictation voice setting (US or UK) now also applies inside exercises.
+
 ## 0.2.2 (2026-11-30)
 - Progress from two devices is now combined instead of one copy replacing the other, so practice done offline or on another device is never lost.
 - Sign out only clears the device after your latest progress is backed up; offline, it asks you to reconnect first.

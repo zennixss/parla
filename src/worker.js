@@ -7,6 +7,9 @@
 //  - The short sync code lets the learner restore progress on another device.
 //  Only a SHA-256 hash of the secret is stored.
 
+import { LEVELS, WORDS, CONFUSABLES, USUK_RULES } from "../public/js/content.js";
+import { RULES } from "../public/js/rules.js";
+
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O/1/I/L
 const MAX_STATE_BYTES = 512 * 1024;
 
@@ -29,6 +32,7 @@ async function route(request, env, url) {
   const method = request.method;
 
   if (pathname === "/api/health") return json({ ok: true });
+  if (pathname === "/api/tts" && method === "GET") return tts(url, env);
 
   if (pathname === "/api/users" && method === "POST") {
     const body = await readJson(request);
@@ -115,6 +119,50 @@ async function route(request, env, url) {
   }
 
   return json({ error: "Not found." }, 404);
+}
+
+// ---------- Natural voice (v0.2.3) ----------
+// Free plan: Workers AI gives 10,000 neurons a day; Aura-1 uses about 1,364 per 1,000 characters.
+// So the Worker only speaks text from Parla's own word bank, stops for the day before the free
+// allowance runs out, and tells browsers to keep each clip for a year. The app then uses the device voice.
+const TTS_MODEL = "@cf/deepgram/aura-1";
+const TTS_SPEAKER = { us: "asteria", uk: "athena" }; // American and British English voices
+const TTS_DAILY_CHARS = 6500; // stays under the free 10,000 neurons per day
+const UI_PHRASES = ["Hello. This is how words will sound.", "This is your dictation voice."];
+let allowed = null;
+function allowedTexts() {
+  if (allowed) return allowed;
+  allowed = new Set(UI_PHRASES);
+  for (const lvl of LEVELS) for (const e of WORDS[lvl]) {
+    allowed.add(e.word);
+    if (e.ex) allowed.add(e.ex.replace("___", e.word));
+  }
+  for (const c of CONFUSABLES) { allowed.add(c.a); for (const o of c.o) allowed.add(o); }
+  for (const r of USUK_RULES) for (const [us, uk] of r.pairs) { allowed.add(us); allowed.add(uk); }
+  for (const r of RULES) for (const [, answer] of r.items) allowed.add(answer);
+  return allowed;
+}
+async function tts(url, env) {
+  const text = String(url.searchParams.get("t") || "").trim();
+  const voice = url.searchParams.get("v") === "uk" ? "uk" : "us";
+  if (!text || text.length > 200 || !allowedTexts().has(text)) return json({ error: "This text can't be read aloud." }, 400);
+  if (!env.AI) return json({ error: "Natural voice is not set up." }, 503);
+  const dayStart = new Date(); dayStart.setUTCHours(0, 0, 0, 0);
+  const used = await env.DB.prepare("SELECT COALESCE(SUM(CAST(data AS INTEGER)), 0) AS n FROM events WHERE user_id = '_tts' AND created_at >= ?")
+    .bind(dayStart.getTime()).first();
+  if ((used?.n || 0) + text.length > TTS_DAILY_CHARS) return json({ error: "Daily natural-voice limit reached." }, 503);
+  let audio;
+  try {
+    const res = await env.AI.run(TTS_MODEL, { text, speaker: TTS_SPEAKER[voice], encoding: "mp3" }, { returnRawResponse: true });
+    if (!res.ok) return json({ error: "Natural voice is busy. Using the device voice." }, 503);
+    audio = await res.arrayBuffer();
+  } catch {
+    return json({ error: "Natural voice is busy. Using the device voice." }, 503);
+  }
+  await env.DB.prepare("INSERT INTO events (user_id, kind, data, created_at) VALUES ('_tts', 'tts', ?, ?)").bind(String(text.length), Date.now()).run();
+  return new Response(audio, {
+    headers: { "content-type": "audio/mpeg", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" },
+  });
 }
 
 async function authenticate(request, env) {

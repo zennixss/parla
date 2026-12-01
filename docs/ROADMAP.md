@@ -7,8 +7,8 @@
 | 0.1 | Spelling core | Name, placement test, CEFR level, plan and timeline, Spelling path A1–C2 with checkpoints, Classic mix-ups, US/UK chapter, 8 exercise types, flashcards, spaced repetition, XP/streaks, Words and Progress screens, cloud save + sync code |
 | 0.2 | Deeper spelling | 1,520 CEFR-tagged words with meanings and examples, spelling-rule lessons, badges, weekly goals and streak freeze, installable app with offline mode |
 | 0.2.1 | Mobile polish | Mobile size fixes, app-like phone layout, Account page with device code, inline mistake marks |
-| 0.2.2 | Audit fixes (this build) | Safe sync across devices, safe sign out, date and answer bugs, security headers |
-| 0.2.3 | Look and sound | Soft clay look in Sky and sun colors, more natural voice |
+| 0.2.2 | Audit fixes | Safe sync across devices, safe sign out, date and answer bugs, security headers |
+| 0.2.3 | Look and sound (this build) | Soft clay look in Sky and sun colors, more natural voice |
 | 0.2.4 | Weak words | Weakest-words training, 5 correct in a row, spaced re-checks |
 | 0.2.x | Stable beta | Fixes from real use; then email or Google sign-in and a rate limit on sync-code restore |
 | 0.3 | Verb tenses | All tenses with spelling of -ed/-ing/-s forms, irregular verbs, tense checkpoints |
