@@ -53,8 +53,8 @@ Status: Idea → Planned → In progress → Done. Priority: Must, Should, Could
 
 | # | Feature | Priority | Status |
 |---|---|---|---|
-| F-038 | Weakest-words list with focused training per word; weak words come back more often in daily practice until typed correctly 5 times in a row, then return now and then to confirm; a miss puts the word back on the list | Must | Planned (0.2.4) |
-| F-039 | Stay signed in on every device: signing in on a new device no longer signs out the old one | Must | Planned |
+| F-038 | Weakest-words list with focused training per word; weak words come back more often in daily practice until typed correctly 5 times in a row, then return now and then to confirm; a miss puts the word back on the list | Must | Done (0.2.4) |
+| F-039 | Stay signed in on every device: signing in on a new device no longer signs out the old one | Must | Done (0.2.4) |
 
 ## Later (ideas, not yet planned in detail)
 
