@@ -60,10 +60,10 @@ async function route(request, env, url) {
     const formatted = code.slice(0, 4) + "-" + code.slice(4);
     const user = await env.DB.prepare("SELECT id, name, sync_code FROM users WHERE sync_code = ?").bind(formatted).first();
     if (!user) return json({ error: "No learner has that sync code. Check it and try again." }, 404);
-    // Issue a fresh secret for this device. Known issue: this replaces the stored secret, so other signed-in devices are signed out.
+    // Issue a fresh key for this device only; other signed-in devices keep theirs (F-039).
     const secret = randomHex(32);
-    await env.DB.prepare("UPDATE users SET secret_hash = ?, updated_at = ? WHERE id = ?")
-      .bind(await sha256(secret), Date.now(), user.id).run();
+    await env.DB.prepare("INSERT INTO device_keys (secret_hash, user_id, created_at) VALUES (?, ?, ?)")
+      .bind(await sha256(secret), user.id, Date.now()).run();
     const row = await env.DB.prepare("SELECT state, updated_at FROM progress WHERE user_id = ?").bind(user.id).first();
     return json({
       id: user.id, secret, syncCode: user.sync_code, name: user.name,
@@ -171,7 +171,10 @@ async function authenticate(request, env) {
   if (!m) return null;
   const user = await env.DB.prepare("SELECT id, name, secret_hash FROM users WHERE id = ?").bind(m[1]).first();
   if (!user) return null;
-  return (await sha256(m[2])) === user.secret_hash ? user : null;
+  const hash = await sha256(m[2]);
+  if (hash === user.secret_hash) return user;
+  const dev = await env.DB.prepare("SELECT 1 FROM device_keys WHERE secret_hash = ? AND user_id = ?").bind(hash, user.id).first();
+  return dev ? user : null;
 }
 
 function cleanName(v) {

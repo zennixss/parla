@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.4 (2026-12-07)
+- Weak words: each weak word has a Train button and shows how many times in a row you typed it right; type it right 5 times in a row to clear it. Weak words come up more often in the daily mission, and a miss puts a word back on the list. Signing in on a new device no longer signs out your other devices.
+
 ## 0.2.3 (2026-12-01)
 - New look: soft clay buttons, tiles and cards in Sky and sun colors (blue, sunflower, tangerine), with a rounded font. Mistakes are now warm tangerine instead of red. Dark mode is deep navy.
 - Natural voice: words and sentences are read by a human-like voice (American or British). Each clip is kept on your device after the first play, so it works offline. If the natural voice is not available, your device voice reads instead. You can turn it off in Account.

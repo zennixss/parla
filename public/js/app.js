@@ -4,7 +4,7 @@ import { icon, flag, landmark } from "./icons.js";
 import { RULES } from "./rules.js";
 
 export const APP_NAME = "Parla";
-const VERSION = "0.2.3";
+const VERSION = "0.2.4";
 const STORE_KEY = "lm.state.v1";
 const AUTH_KEY = "lm.auth.v1";
 const BOX_DAYS = [0, 1, 2, 4, 7, 15, 30]; // Leitner review intervals
@@ -57,6 +57,9 @@ const typeFor = (e) => (e.kind === "usuk" ? "usuk-type" : e.kind === "confuse" ?
 const levelKeys = (lvl) => WORDS[lvl].map((e) => "w:" + e.word);
 const stat = (k) => S.words[k] || { s: 0, c: 0, w: 0, b: 0, d: null };
 const isMastered = (k) => stat(k).b >= MASTERED_BOX;
+// Weak words (F-038). r = correct answers in a row, wk = on the weak list. Old saves have neither: fall back to the old rule.
+const WEAK_CLEAR = 5;
+const isWeak = (st) => st.wk ?? (st.w > 0 && st.b < MASTERED_BOX);
 const isDue = (k) => { const st = S.words[k]; return st && st.d && st.d <= today() && st.b < 6; };
 
 function workingLevel() {
@@ -311,7 +314,8 @@ function newWordKeys(n) {
 function buildMission() {
   const newN = Math.min(6, NEW_PER_DAY[S.minutes] || 8);
   const due = shuffle(Object.keys(S.words).filter((k) => isDue(k) && CATALOG[k]));
-  const dueWords = due.filter((k) => CATALOG[k].kind === "word").slice(0, 6);
+  const weakKeys = weakest(20).map((x) => x.key).filter((k) => CATALOG[k].kind === "word");
+  const dueWords = [...new Set([...pick(weakKeys, 3), ...due.filter((k) => CATALOG[k].kind === "word")])].slice(0, 6);
   const dueOther = due.filter((k) => CATALOG[k].kind !== "word").slice(0, 2);
   const fresh = newWordKeys(newN);
   let items = [...wordItems(shuffle([...dueWords, ...fresh]))];
@@ -329,6 +333,8 @@ function buildMission() {
 function record(key, correct) {
   const st = { ...stat(key) };
   st.s++; correct ? st.c++ : st.w++;
+  if (correct) { st.r = (st.r || 0) + 1; if (isWeak(st) && st.r >= WEAK_CLEAR) st.wk = false; else if (st.wk === undefined) st.wk = isWeak(st); }
+  else { st.r = 0; st.wk = true; }
   st.b = correct ? Math.min(6, st.b + 1) : 1;
   st.d = ymd(addDays(BOX_DAYS[st.b]));
   st.l = Date.now();
@@ -927,7 +933,7 @@ function practiceKeys(n) {
 }
 
 function weakest(n = 15) {
-  return Object.entries(S.words).filter(([k, st]) => CATALOG[k] && st.w > 0 && st.b < MASTERED_BOX)
+  return Object.entries(S.words).filter(([k, st]) => CATALOG[k] && isWeak(st))
     .map(([k, st]) => ({ key: k, st, score: st.w / st.s + st.w * 0.1 }))
     .sort((a, b) => b.score - a.score).slice(0, n);
 }
@@ -941,8 +947,8 @@ function renderWords() {
     ${e.kind === "word" || e.kind === "usuk" || e.kind === "rule" ? `<button class="icon-btn" data-say="${esc(e.word)}" aria-label="Hear ${esc(e.word)}">${icon("speaker")}</button>` : ""}</div></li>`; };
   page(`<div class="stack-lg">
     <div class="stack"><h1>Your words</h1><p class="lede">${learned.length} mastered · ${weak.length} need work</p></div>
-    <section><div class="section-title"><h2>Weakest words</h2>${weak.length ? `<button class="btn small" data-act="drill">Drill these</button>` : ""}</div>
-      ${weak.length ? `<ul class="list">${weak.map((x) => row(x.key, x.st, `<div style="width:64px" class="bar"><span style="width:${Math.round((x.st.c / x.st.s) * 100)}%;background:var(--coral)"></span></div>`)).join("")}</ul>`
+    <section><div class="section-title"><h2>Weakest words</h2><p>Type each one right ${WEAK_CLEAR} times in a row to clear it</p>${weak.length ? `<button class="btn small" data-act="drill">Drill these</button>` : ""}</div>
+      ${weak.length ? `<ul class="list">${weak.map((x) => row(x.key, x.st, `<div class="sub" title="Correct in a row">${Math.min(x.st.r || 0, WEAK_CLEAR)}/${WEAK_CLEAR}</div><button class="btn small" data-train="${esc(x.key)}" aria-label="Train ${esc(label(CATALOG[x.key]))}">Train</button>`)).join("")}</ul>`
         : `<div class="card empty">No weak words yet. Words you miss will appear here so you can drill them.</div>`}</section>
     <section><div class="section-title"><h2>Mastered</h2><p>Correct four times in a row, spaced over days</p></div>
       ${learned.length ? `<ul class="list">${learned.slice(0, 60).map(([k, st]) => row(k, st)).join("")}</ul>` : `<div class="card empty">Words move here after you get them right four times in a row on different days.</div>`}</section>
@@ -951,6 +957,11 @@ function renderWords() {
     const keys = weak.map((x) => x.key).slice(0, 10);
     startRun({ kind: "practice", title: "Weak words", items: keys.map((k, i) => { const e = CATALOG[k]; return makeItem(e, e.kind === "word" ? (i % 2 ? "dictate" : "cover") : typeFor(e)); }) });
   });
+  $app.querySelectorAll("[data-train]").forEach((b) => b.addEventListener("click", () => {
+    const e = CATALOG[b.dataset.train];
+    const types = e.kind === "word" ? ["dictate", "cover", "fill", "dictate", "choose"] : [typeFor(e), typeFor(e), typeFor(e)];
+    startRun({ kind: "practice", title: `Train: ${label(e)}`, items: types.map((t) => makeItem(e, t)) });
+  }));
   wireCommon();
 }
 
