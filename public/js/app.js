@@ -4,7 +4,7 @@ import { icon, flag, landmark } from "./icons.js";
 import { RULES } from "./rules.js";
 
 export const APP_NAME = "Parla";
-const VERSION = "0.2.3";
+const VERSION = "0.2.4";
 const STORE_KEY = "lm.state.v1";
 const AUTH_KEY = "lm.auth.v1";
 const BOX_DAYS = [0, 1, 2, 4, 7, 15, 30]; // Leitner review intervals
@@ -173,6 +173,7 @@ function deviceSay(text, lang, rate) {
   u.lang = lang; u.rate = rate; const v = voiceFor(lang); if (v) u.voice = v;
   speechSynthesis.speak(u);
 }
+const ttsUrl = (text, lang) => `/api/tts?v=${lang === "en-GB" ? "uk" : "us"}&t=${encodeURIComponent(text)}`;
 // Natural voice (v0.2.3): clips come from Cloudflare Workers AI and stay on the device after the first play.
 // If a clip can't be fetched (offline, daily limit, not set up), the device voice reads it instead.
 const player = typeof Audio === "function" ? new Audio() : null;
@@ -182,10 +183,12 @@ function clip(text, lang) {
   const v = lang === "en-GB" ? "uk" : "us", key = v + "|" + text;
   if (!clips.has(key)) {
     clips.set(key, (async () => {
-      if (!navigator.onLine && !navigator.serviceWorker?.controller) return null;
+      // Saved on this device (offline mode or played before)? Play it from there, even with no internet.
+      try { const hit = await window.caches?.match(ttsUrl(text, lang)); if (hit) return URL.createObjectURL(await hit.blob()); } catch { }
+      if (!navigator.onLine) return null;
       if (Date.now() < naturalDown) return null; // limit reached recently: don't keep asking
       try {
-        const r = await fetch(`/api/tts?v=${v}&t=${encodeURIComponent(text)}`);
+        const r = await fetch(ttsUrl(text, lang));
         if (!r.ok) { if (r.status === 503) naturalDown = Date.now() + 10 * 60 * 1000; clips.delete(key); return null; }
         return URL.createObjectURL(await r.blob());
       } catch { clips.delete(key); return null; }
@@ -228,6 +231,63 @@ function sayItem(it, mode = "full") {
 }
 // Phones only allow sound after a tap: unlock the player on the first touch.
 document.addEventListener("pointerdown", () => { if (player && !player.src) { player.src = "/silence.mp3"; player.play().catch(() => {}); } }, { once: true });
+
+// ---------------- offline mode (v0.2.4) ----------------
+// A setting for this device only (not synced). When on, Parla saves the natural-voice clip of every word
+// in the learner's current level, so practice sounds the same with no internet. Lessons and words are
+// always saved by the service worker. Anything not saved (sentences, other chapters) uses the device voice.
+const OFFLINE_KEY = "lm.offline.v1";
+const VOICE_CACHE = "parla-voice"; // same cache name as in sw.js
+let OFF = store.get(OFFLINE_KEY) || { on: false };
+let offlineJob = null;
+const offlineState = { level: null, voice: null, total: 0, saved: 0, stop: null }; // stop: null | "limit" | "offline" | "error"
+function offlineText() {
+  if (!OFF.on) return "Save the voice for your level on this device, so you can practice with no internet.";
+  if (S?.naturalVoice === false) return "Ready. With no internet, your device voice reads the words.";
+  const o = offlineState, lvl = o.level || workingLevel();
+  if (!o.total) return `Getting ${lvl} ready…`;
+  if (o.saved >= o.total) return `Ready. Voice for all ${o.total} ${lvl} words is saved on this device.`;
+  const part = `${o.saved} of ${o.total} ${lvl} words saved.`;
+  if (o.stop === "limit") return `${part} The rest saves tomorrow (daily voice limit). Until then, your device voice reads them.`;
+  if (o.stop === "offline") return `${part} The rest saves when you're back online.`;
+  if (o.stop === "error") return `${part} Couldn't save the rest. It tries again next time you open ${APP_NAME}.`;
+  return `Saving voice… ${part}`;
+}
+function showOffline() { const el = document.getElementById("offline-status"); if (el) el.textContent = offlineText(); }
+function saveOffline() {
+  if (!OFF.on || !S || offlineJob) return offlineJob;
+  offlineJob = (async () => {
+    try { await navigator.storage?.persist?.(); } catch { } // ask the browser not to clear saved clips
+    const level = workingLevel(), lang = S.voice || "en-US", words = WORDS[level].map((e) => e.word);
+    Object.assign(offlineState, { level, voice: lang, total: words.length, saved: 0, stop: null });
+    if (S.naturalVoice === false || !window.caches) { offlineState.saved = words.length; return showOffline(); }
+    let cache;
+    try { cache = await caches.open(VOICE_CACHE); } catch { offlineState.stop = "error"; return showOffline(); }
+    const missing = [];
+    for (const w of words) (await cache.match(ttsUrl(w, lang))) ? offlineState.saved++ : missing.push(w);
+    showOffline();
+    let next = 0;
+    const keepGoing = () => OFF.on && S && S.voice === lang && !offlineState.stop && next < missing.length;
+    const worker = async () => {
+      while (keepGoing()) {
+        if (!navigator.onLine) { offlineState.stop = "offline"; break; }
+        const url = ttsUrl(missing[next++], lang);
+        try {
+          const r = await fetch(url);
+          if (r.status === 503) { offlineState.stop = "limit"; break; }
+          if (r.ok) { if (!(await cache.match(url))) await cache.put(url, r); offlineState.saved++; showOffline(); }
+        } catch { offlineState.stop = navigator.onLine ? "error" : "offline"; }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]); // three at a time: quick, but gentle on the server
+    showOffline();
+  })().finally(() => {
+    offlineJob = null;
+    // Voice or level changed while saving: get the new one ready too.
+    if (OFF.on && S && !offlineState.stop && (S.voice !== offlineState.voice || workingLevel() !== offlineState.level)) saveOffline();
+  });
+  return offlineJob;
+}
 
 // ---------------- letter diff ----------------
 function diffTiles(typed, target) {
@@ -715,7 +775,7 @@ function finishRun() {
   markDay(correct, total);
   S.sessions++;
   let unlocked = null;
-  if (r.kind === "checkpoint" && total && correct / total >= 0.8) { S.passed[r.level] = true; unlocked = r.level; S.checkpoints = (S.checkpoints || 0) + 1; S.cpPassed = { ...(S.cpPassed || {}), [r.level]: true }; addXP(50); r.xp += 50; }
+  if (r.kind === "checkpoint" && total && correct / total >= 0.8) { S.passed[r.level] = true; unlocked = r.level; S.checkpoints = (S.checkpoints || 0) + 1; S.cpPassed = { ...(S.cpPassed || {}), [r.level]: true }; addXP(50); r.xp += 50; saveOffline(); }
   if (total >= 8 && correct === total) S.flags = { ...(S.flags || {}), perfect: true };
   if (r.kind === "mission") { addXP(20); r.xp += 20; }
   const weekWon = checkWeek();
@@ -1019,6 +1079,8 @@ function renderAccount() {
         <div class="seg"><button data-voice="en-US" aria-pressed="${S.voice !== "en-GB"}">US</button><button data-voice="en-GB" aria-pressed="${S.voice === "en-GB"}">UK</button></div></div></li>
       <li><div class="row"><div class="grow"><div class="title">Natural voice</div><div class="sub">Clear human-like voice when online. Off uses your device voice.</div></div>
         <div class="seg"><button data-nat="1" aria-pressed="${S.naturalVoice !== false}">On</button><button data-nat="0" aria-pressed="${S.naturalVoice === false}">Off</button></div></div></li>
+      <li><div class="row"><div class="grow"><div class="title">Offline mode</div><div class="sub" id="offline-status" aria-live="polite">${esc(offlineText())}</div></div>
+        <div class="seg"><button data-off="1" aria-pressed="${OFF.on}">On</button><button data-off="0" aria-pressed="${!OFF.on}">Off</button></div></div></li>
       ${standalone ? "" : `<li><div class="row"><div class="grow"><div class="title">Install ${APP_NAME}</div><div class="sub">${ios ? "In Safari, tap Share, then Add to Home Screen." : "Add it to your home screen. It works offline too."}</div></div>${ios ? "" : `<button class="btn ghost small" data-act="install">Install</button>`}</div></li>`}
       <li><div class="row"><div class="grow"><div class="title">Retake placement test</div><div class="sub">Your word history stays</div></div><button class="btn ghost small" data-act="retake">Retake</button></div></li>
       <li><div class="row"><div class="grow"><div class="title">Sign out</div><div class="sub">Sign in again anytime with your code</div></div><button class="btn ghost small" data-act="signout">Sign out</button></div></li>
@@ -1045,8 +1107,12 @@ function renderAccount() {
     }
     store.del(STORE_KEY); store.del(AUTH_KEY); S = null; AUTH = null; render();
   });
-  $app.querySelectorAll("[data-nat]").forEach((b) => b.onclick = () => { S.naturalVoice = b.dataset.nat === "1"; save(); render(); say("This is your dictation voice.", { lang: S.voice }); });
-  $app.querySelectorAll("[data-voice]").forEach((b) => b.onclick = () => { S.voice = b.dataset.voice; save(); render(); say("This is your dictation voice.", { lang: S.voice }); });
+  $app.querySelectorAll("[data-off]").forEach((b) => b.onclick = () => {
+    OFF.on = b.dataset.off === "1"; store.set(OFFLINE_KEY, OFF); render();
+    if (OFF.on) { saveOffline(); if (!navigator.onLine) toast("Connect to the internet once to save the voice."); }
+  });
+  $app.querySelectorAll("[data-nat]").forEach((b) => b.onclick = () => { S.naturalVoice = b.dataset.nat === "1"; save(); render(); saveOffline(); say("This is your dictation voice.", { lang: S.voice }); });
+  $app.querySelectorAll("[data-voice]").forEach((b) => b.onclick = () => { S.voice = b.dataset.voice; save(); render(); saveOffline(); say("This is your dictation voice.", { lang: S.voice }); });
   wireCommon();
 }
 
@@ -1067,13 +1133,14 @@ AUTH = store.get(AUTH_KEY);
 if (S && S.daily?.date !== today()) S.daily = { date: today(), xp: 0 };
 if (S) { refreshWeek(); if (checkBadges().length) store.set(STORE_KEY, S); }
 render();
-if (S) { pullCloud(); if (!AUTH) ensureAccount(); }
+if (S) { pullCloud(); if (!AUTH) ensureAccount(); saveOffline(); }
 window.addEventListener("online", async () => {
   if (!S) return;
   await ensureAccount();
   toast((await pushCloud()) ? "Back online. Progress synced." : "Back online.");
+  saveOffline();
 });
-window.addEventListener("offline", () => toast("You're offline. Keep practicing; progress syncs when you reconnect."));
+window.addEventListener("offline", () => toast(OFF.on ? "You're offline. Offline mode is on: keep practicing, progress syncs later." : "You're offline. Keep practicing; progress syncs when you reconnect."));
 if ("serviceWorker" in navigator && location.protocol === "https:" || location.hostname === "localhost") {
   navigator.serviceWorker?.register("/sw.js").catch(() => {});
 }

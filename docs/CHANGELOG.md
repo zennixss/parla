@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.2.4 (2026-12-07)
+- Offline mode: a new switch in Account. When on, Parla saves the natural voice for every word in your current level on this device, so practice sounds the same with no internet. It shows how many words are saved, continues the next day if the daily voice limit is reached, and gets the next level ready when you pass a checkpoint. Saved clips now also play offline on phones where the app was not installed.
+
 ## 0.2.3 (2026-12-01)
 - New look: soft clay buttons, tiles and cards in Sky and sun colors (blue, sunflower, tangerine), with a rounded font. Mistakes are now warm tangerine instead of red. Dark mode is deep navy.
 - Natural voice: words and sentences are read by a human-like voice (American or British). Each clip is kept on your device after the first play, so it works offline. If the natural voice is not available, your device voice reads instead. You can turn it off in Account.
